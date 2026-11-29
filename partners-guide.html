@@ -2766,7 +2766,7 @@ render();
     let reply='', ids=[], note=false;
     try{
       if(localMode) throw new Error('local');
-      const r=await fetch('/api/guide-chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({message:text,history:HIST.slice(-6)})});
+      const r=await fetch('/api/guide-chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({message:text,history:HIST.slice(-6),token:(function(){ try{ return localStorage.getItem('pg_tok')||''; }catch(e){ return ''; } })()})});
       if(r.status===429){ wait.remove(); bubble('n','تجاوزتم الحد المسموح به من الأسئلة في الساعة. يُرجى المحاولة لاحقًا أو تصفح الدليل مباشرة.'); busy=false; GO.disabled=false; return; }
       if(!r.ok) throw new Error('http '+r.status);
       const j=await r.json(); reply=j.reply; ids=j.ids||[];
@@ -2784,24 +2784,53 @@ render();
 };
 </script>
 <script>
-/* تحميل بيانات الدليل من قاعدة البيانات (قابلة للتعديل من لوحة التحكم)؛ عند تعذّر الاتصال يُستخدم الملف الثابت */
+/* تحميل الدليل من قاعدة البيانات. الخدمات لا تصل المتصفح إلا بعد التحقق من الصلاحية (عضو مشروع متأهل)،
+   وعند إيقاف التقييد من لوحة التحكم تُعرض للجميع. */
 (function(){
-  var done=false, URL='https://zxruviveljkywxbdqjxc.supabase.co', KEY='sb_publishable_URvlZnzYTl0CwwVxCikLvA_OeGSzhJh';
-  function go(){ if(done) return; done=true; window.__pgMain(); }
+  var URL='https://zxruviveljkywxbdqjxc.supabase.co', KEY='sb_publishable_URvlZnzYTl0CwwVxCikLvA_OeGSzhJh';
+  var TK=''; try{ TK=localStorage.getItem('pg_tok')||''; }catch(e){}
+  function rpc(fn,body,sig){ return fetch(URL+'/rest/v1/rpc/'+fn,{method:'POST',headers:{apikey:KEY,Authorization:'Bearer '+KEY,'Content-Type':'application/json'},body:JSON.stringify(body),signal:sig}).then(function(r){ if(!r.ok) throw 0; return r.json(); }); }
+  var esc=function(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); };
   function recount(D){
     var c={}, k={}; D.services.forEach(function(s){ c[s.org]=(c[s.org]||0)+1; (s.cats||[]).forEach(function(x){ k[x]=(k[x]||0)+1; }); });
     D.orgs.forEach(function(o){ o.count=c[o.id]||0; });
     (D.categories||[]).forEach(function(x){ x.count=k[x.id]||0; });
   }
-  var ctl=window.AbortController?new AbortController():null, to=setTimeout(function(){ if(ctl) ctl.abort(); go(); },3500);
-  fetch(URL+'/rest/v1/rpc/guide_get',{method:'POST',headers:{apikey:KEY,Authorization:'Bearer '+KEY,'Content-Type':'application/json'},body:'{}',signal:ctl&&ctl.signal})
-    .then(function(r){ if(!r.ok) throw 0; return r.json(); })
-    .then(function(j){
-      if(j && j.orgs && j.orgs.length && j.services){
-        var D=window.GUIDE_DATA||{}; D.orgs=j.orgs; D.services=j.services.map(function(s){ s.tags=s.tags||[]; s.cats=s.cats||[]; if(!s.note) delete s.note; if(!s.raw) delete s.raw; return s; });
-        window.GUIDE_DATA=D; recount(D);
-      }
-    }).catch(function(){}).then(function(){ clearTimeout(to); go(); });
+  function hideUi(){ var t=document.querySelector('.tools'); if(t) t.style.display='none'; var f=document.getElementById('cbFab'); if(f) f.style.display='none'; var c=document.getElementById('cb'); if(c) c.style.display='none'; }
+  function shell(html){
+    hideUi();
+    if(!document.getElementById('pgLockCss')){ var st=document.createElement('style'); st.id='pgLockCss'; st.textContent='.lk{max-width:560px;margin:26px auto 8px}.lk-card{background:#fff;border:1px solid #E3E8EE;border-radius:18px;padding:24px 22px;box-shadow:0 14px 40px rgba(20,20,79,.08)}.lk-card h2{margin:0 0 6px;color:#14144F;font-size:21px}.lk-card p{margin:0 0 16px;color:#5B6478;font-size:14px;line-height:1.9}.lk-card label{display:block;font-size:13px;font-weight:700;color:#14144F;margin:10px 0 5px}.lk-card input{width:100%;box-sizing:border-box;border:1.5px solid #E3E8EE;border-radius:10px;padding:11px 12px;font:inherit;font-size:15px}.lk-card input:focus{outline:none;border-color:#00BF9C;box-shadow:0 0 0 3px rgba(0,191,156,.15)}.lk-card button{margin-top:16px;width:100%;border:0;border-radius:10px;background:#14144F;color:#fff;font:inherit;font-weight:700;font-size:15px;padding:12px;cursor:pointer}.lk-card button:disabled{opacity:.6}.lk-msg{margin-top:12px;padding:10px 12px;border-radius:10px;background:#FFF4DB;color:#7A5300;font-size:13.5px;line-height:1.8}.lk-h{max-width:1100px;margin:30px auto 12px;color:#14144F;font-size:17px;font-weight:700}.lkwall .wc{cursor:default}.lkwall .wc:hover{transform:none;box-shadow:none;border-color:#E3E8EE}'; document.head.appendChild(st); }
+    document.getElementById('view').innerHTML=html;
+  }
+  function lock(j,msg){
+    var no=document.getElementById('nOrgs'), ns=document.getElementById('nSvcs'); if(no) no.textContent=j.orgs.length; if(ns) ns.textContent=j.total||0;
+    var wall=j.orgs.map(function(o){ return '<div class="wc"><div class="lw">'+(o.logo?'<img class="lg-img" src="'+esc(o.logo)+'" alt="'+esc(o.name)+'">':'')+'</div><div class="wn">'+esc(o.name)+'</div></div>'; }).join('');
+    shell('<div class="lk"><div class="lk-card"><h2>الدليل متاح للمشاريع المتأهلة</h2><p>يُتاح الاطلاع على خدمات الدليل وروابط الاستفادة لأعضاء فرق المشاريع المتأهلة في المرحلة الأخيرة من حاضنة ابتكار 5. أدخلوا رقم الجوال والبريد الإلكتروني كما سُجِّلا في المنصة.</p>'
+      +'<label for="lkP">رقم الجوال</label><input id="lkP" type="tel" inputmode="tel" placeholder="05xxxxxxxx" autocomplete="tel">'
+      +'<label for="lkE">البريد الإلكتروني</label><input id="lkE" type="email" inputmode="email" placeholder="name@example.com" autocomplete="email">'
+      +(msg?'<div class="lk-msg">'+msg+'</div>':'')+'<button id="lkGo" type="button">دخول إلى الدليل</button></div></div>'
+      +'<div class="lk-h">الجهات الداعمة</div><div class="wall lkwall">'+wall+'</div>');
+    document.querySelectorAll('.lg-img').forEach(function(im){ im.addEventListener('error',function(){ im.style.display='none'; }); });
+    var go=document.getElementById('lkGo'), P=document.getElementById('lkP'), E=document.getElementById('lkE');
+    function run(){
+      go.disabled=true; go.textContent='جارٍ التحقق…';
+      rpc('ceremony_lookup',{p_phone:P.value,p_email:E.value}).then(function(r){
+        if(r && r.ok && r.matches && r.matches.length){ try{ localStorage.setItem('pg_tok',r.matches[0].token); }catch(e){} location.reload(); return; }
+        lock(j, r && r.reason==='not_judged' ? 'الدليل متاح للمشاريع التي اكتمل تحكيمها وتأهلت للمرحلة الأخيرة فقط. للاستفسار تواصلوا مع إدارة الحاضنة.' : 'لم نعثر على بيانات مطابقة. تأكدوا من الجوال والبريد كما سُجِّلا لدى الفريق في المنصة.');
+      }).catch(function(){ lock(j,'تعذّر الاتصال، أعيدوا المحاولة.'); });
+    }
+    go.addEventListener('click',run); [P,E].forEach(function(i){ i.addEventListener('keydown',function(e){ if(e.key==='Enter') run(); }); });
+  }
+  function fail(){ shell('<div class="lk"><div class="lk-card"><h2>تعذّر تحميل الدليل</h2><p>تحققوا من الاتصال بالإنترنت ثم أعيدوا المحاولة.</p><button type="button" onclick="location.reload()">إعادة المحاولة</button></div></div>'); }
+  var ctl=window.AbortController?new AbortController():null, to=setTimeout(function(){ if(ctl) ctl.abort(); },9000);
+  rpc('guide_get',{p_token:TK||null},ctl&&ctl.signal).then(function(j){
+    clearTimeout(to);
+    if(!j||!j.orgs) throw 0;
+    if(!j.access){ if(TK){ try{ localStorage.removeItem('pg_tok'); }catch(e){} } lock(j, TK?'انتهت صلاحية دخولكم أو لم يعد مشروعكم ضمن المتأهلين. أعيدوا الدخول.':''); return; }
+    var D=window.GUIDE_DATA||{}; D.orgs=j.orgs; D.services=j.services.map(function(s){ s.tags=s.tags||[]; s.cats=s.cats||[]; if(!s.note) delete s.note; if(!s.raw) delete s.raw; return s; });
+    window.GUIDE_DATA=D; recount(D); window.__pgMain();
+    if(j.restricted && TK){ var f=document.querySelector('.foot'); if(f){ var b=document.createElement('button'); b.className='btn ghost'; b.id='pgOut'; b.type='button'; b.textContent='تسجيل الخروج'; b.addEventListener('click',function(){ try{ localStorage.removeItem('pg_tok'); }catch(e){} location.reload(); }); f.appendChild(b); } }
+  }).catch(function(){ clearTimeout(to); fail(); });
 })();
 </script>
 </body>

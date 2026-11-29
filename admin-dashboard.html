@@ -9518,11 +9518,13 @@ function openAiPromptModal(){
    إدارة دليل شركاء النجاح — الجهات والخدمات (جداول guide_orgs / guide_services)
    ============================================================ */
 const GUIDE_CATS = [['fund','تمويل ومنح'],['invest','استثمار'],['mentor','إرشاد واستشارات'],['incub','احتضان وتسريع'],['train','تدريب وتأهيل'],['prod','تطوير المنتجات والنماذج'],['tech','بنية تقنية وسحابية'],['space','مساحات ومختبرات'],['market','أسواق وتوسع'],['compete','مسابقات وفعاليات'],['ip','ملكية فكرية']];
-let GA = { orgs:[], svcs:[], loaded:false, q:'', org:'', show:'all', err:'' };
+let GA = { orgs:[], svcs:[], loaded:false, q:'', org:'', show:'all', err:'', restricted:undefined };
 async function guideLoad(){
   const [o,s] = await Promise.all([ sb.from('guide_orgs').select('*').order('sort').order('created_at'), sb.from('guide_services').select('*').order('sort').order('id') ]);
   if(o.error||s.error){ GA.err = (o.error||s.error).message; GA.loaded = true; return; }
   GA.err=''; GA.orgs=o.data||[]; GA.svcs=s.data||[]; GA.loaded=true;
+  const g = await sb.from('form_settings').select('guide_restricted').eq('id',1).maybeSingle();
+  GA.restricted = g.error ? undefined : (g.data ? g.data.guide_restricted !== false : true);
 }
 function guideModal(title, bodyHtml, onSave){
   const ov=document.createElement('div');
@@ -9589,6 +9591,10 @@ async function renderGuideAdmin(){
   const nohid=GA.svcs.filter(s=>s.hidden).length, nolink=GA.svcs.filter(s=>!s.link).length;
   el.innerHTML=`
    <div class="section-title-row"><div><h2>دليل شركاء النجاح</h2><p>أي تعديل هنا يظهر فورًا في صفحة <a href="partners-guide.html" target="_blank" rel="noopener">partners-guide.html</a> دون إعادة نشر.</p></div></div>
+   <div class="card" style="margin-bottom:16px;border-color:${GA.restricted===false?'#FCC242':'#00BF9C'}">
+     ${GA.restricted===undefined?`<div><b>التحكم بالوصول:</b> لم يُفعَّل بعد. شغّل الملف <code>add-guide-access.sql</code> في Supabase ثم حدّث الصفحة.</div>`:`
+     <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:240px"><b>${GA.restricted?'🔒 الدليل مقيَّد على المشاريع المتأهلة':'🔓 الدليل مفتوح للجميع'}</b><div style="font-size:12.5px;color:#667;margin-top:4px;line-height:1.8">${GA.restricted?'تُعرض الخدمات وروابطها والمساعد الذكي لأعضاء الفرق التي اكتمل تحكيمها فقط (الدخول بالجوال والبريد المسجَّلين). يرى الزائر الآخر شعارات الجهات فقط.':'يرى كل زائر الخدمات وروابط الاستفادة والمساعد الذكي.'}</div></div><button class="btn ${GA.restricted?'btn-ghost':'btn-primary'}" id="gaRestrict">${GA.restricted?'فتح الدليل للجميع':'تقييد الدليل على المتأهلين'}</button></div>`}
+   </div>
    <div class="card" style="margin-bottom:16px">
      <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:12px;font-size:13px"><span><b>${GA.orgs.length}</b> جهة</span><span><b>${GA.svcs.length}</b> خدمة</span><span><b>${nohid}</b> مخفية</span><span><b>${nolink}</b> بلا رابط</span></div>
      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><b style="font-size:13px">الجهات:</b><button class="btn btn-primary btn-sm" id="gaAddOrg">+ إضافة جهة</button></div>
@@ -9607,6 +9613,7 @@ async function renderGuideAdmin(){
      </tbody></table></div>
    </div>`;
   const $=s=>el.querySelector(s);
+  const rb=$('#gaRestrict'); if(rb) rb.onclick=async()=>{ const nv=!GA.restricted; if(!confirm(nv?'تقييد الدليل على أعضاء المشاريع المتأهلة؟':'فتح الدليل لجميع الزوار؟ ستظهر الخدمات والروابط للجميع.')) return; const r=await sb.from('form_settings').update({guide_restricted:nv}).eq('id',1); if(r.error){ showToast('تعذّر التحديث: '+r.error.message); return; } GA.restricted=nv; showToast(nv?'الدليل الآن مقيَّد':'الدليل الآن مفتوح للجميع'); renderGuideAdmin(); };
   $('#gaAddOrg').onclick=()=>guideOrgForm();
   $('#gaAddSvc').onclick=()=>{ if(!GA.orgs.length){ showToast('أضف جهة أولًا'); return; } guideSvcForm(); };
   let t; $('#gaQ').addEventListener('input',e=>{ GA.q=e.target.value; clearTimeout(t); t=setTimeout(()=>{ renderGuideAdmin().then(()=>{ const i=document.querySelector('#view-guide #gaQ'); i.focus(); i.setSelectionRange(i.value.length,i.value.length); }); },250); });

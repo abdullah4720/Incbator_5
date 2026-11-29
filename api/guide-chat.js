@@ -1,24 +1,24 @@
 /* مساعد دليل شركاء النجاح — دالة Vercel (Node).
-   - تقرأ بيانات الدليل من partners-guide-data.js (المصدر الوحيد للمعلومات).
+   - تقرأ بيانات الدليل من قاعدة البيانات (guide_get) بحسب صلاحية الزائر (المصدر الوحيد للمعلومات).
    - تختار أقرب الخدمات لسؤال الزائر وترسلها فقط إلى Claude مع تعليمات صارمة بالإجابة منها.
    - المفتاح يُضبط في Vercel: ANTHROPIC_API_KEY (والنموذج اختياريًا ANTHROPIC_MODEL).
    - إن لم يُضبط المفتاح تردّ الدالة بـ 503 فتتحول الواجهة تلقائيًا إلى بحث محلي بلا ذكاء اصطناعي. */
-const fs = require('fs'), path = require('path');
 const MODEL = process.env.ANTHROPIC_MODEL || 'claude-haiku-5-5';
 const MAX_MSG = 500, MAX_HIST = 6, HOURLY_LIMIT = 30;
 
-let CACHE = null;
-function parse(src){ const w = {}; new Function('window', src)(w); return w.GUIDE_DATA; }
-async function loadData(req){
-  if(CACHE && Date.now() - CACHE.t < 10 * 60 * 1000) return CACHE.d;
-  let d = null;
-  try{ d = parse(fs.readFileSync(path.join(process.cwd(), 'partners-guide-data.js'), 'utf8')); }catch(e){}
-  if(!d){
-    const host = (req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0];
-    const r = await fetch('https://' + host + '/partners-guide-data.js'); if(!r.ok) throw new Error('data fetch ' + r.status);
-    d = parse(await r.text());
-  }
-  CACHE = { d, t: Date.now() }; return d;
+const SB_URL = process.env.SUPABASE_URL || 'https://zxruviveljkywxbdqjxc.supabase.co';
+const SB_KEY = process.env.SUPABASE_ANON_KEY || 'sb_publishable_URvlZnzYTl0CwwVxCikLvA_OeGSzhJh';
+const CACHE = new Map();
+/* البيانات تُجلب من قاعدة البيانات عبر guide_get بنفس رمز الزائر، فلا يحصل على الخدمات من لا يملك صلاحية الدليل. */
+async function loadData(token){
+  const k = String(token || '').slice(0, 64), hit = CACHE.get(k);
+  if(hit && Date.now() - hit.t < 60 * 1000) return hit.d;
+  const r = await fetch(SB_URL + '/rest/v1/rpc/guide_get', { method: 'POST', headers: { apikey: SB_KEY, Authorization: 'Bearer ' + SB_KEY, 'content-type': 'application/json' }, body: JSON.stringify({ p_token: k || null }) });
+  if(!r.ok) throw new Error('guide_get ' + r.status);
+  const j = await r.json();
+  const d = { access: !!j.access, orgs: j.orgs || [], services: (j.services || []).map(s => Object.assign({ tags: [], cats: [] }, s)) };
+  if(CACHE.size > 200) CACHE.clear();
+  CACHE.set(k, { d, t: Date.now() }); return d;
 }
 
 const norm = s => String(s || '').toLowerCase().replace(/[ً-ْـ]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/\s+/g, ' ').trim();
@@ -80,7 +80,8 @@ module.exports = async (req, res) => {
   const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
   if(limited(ip)) return res.status(429).json({ error: 'rate_limited' });
   try{
-    const data = await loadData(req);
+    const data = await loadData(body && body.token);
+    if(!data.access) return res.status(403).json({ error: 'locked' });
     const hist = (Array.isArray(body.history) ? body.history : []).filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string').slice(-MAX_HIST);
     // نبحث بنص السؤال الحالي مع آخر سؤال سابق ليفهم المتابعات مثل «وماذا عن التمويل؟»
     const lastUser = [...hist].reverse().find(m => m.role === 'user');
