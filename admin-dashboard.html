@@ -453,6 +453,7 @@ label.flabel{display:block;font-size:12.5px;font-weight:600;color:var(--ink-900)
   <div class="view" id="view-datacenter"></div>
   <div class="view" id="view-guide"></div>
   <div class="view" id="view-platformreport"></div>
+  <div class="view" id="view-companies"></div>
   <div class="view" id="view-settings"></div>
 </div>
 </div>
@@ -843,6 +844,7 @@ const TABS = [
   {id:"dashboard", l:"لوحة القيادة", adminOnly:false},
   {id:"report", l:"التقرير الشامل", adminOnly:false},
   {id:"platformreport", l:"التقرير المتكامل (PowerPoint)", adminOnly:true},
+  {id:"companies", l:"المنشآت والسجلات التجارية", adminOnly:true},
   {id:"analytics", l:"تحليل البيانات", adminOnly:false},
   {id:"finalists", l:"تحليل المتأهلين", adminOnly:false},
   {id:"shortlist", l:"الترشيح المبدئي", adminOnly:false},
@@ -869,7 +871,7 @@ function visibleTabs(){
 const TAB_GROUPS = [
   { primary: true, tabs: ['dashboard','datacenter','review','judging'] },
   { id:'verify', label:'التحقق والفرز', tabs: ['shortlist','duplicates','qualifying','candidates','nonqualifying'] },
-  { id:'reports', label:'التقارير', tabs: ['report','platformreport','analytics','finalists'] },
+  { id:'reports', label:'التقارير', tabs: ['report','platformreport','companies','analytics','finalists'] },
   { id:'admin', label:'الإدارة', tabs: ['builder','eligibility','users','announcements','guide','settings'] },
 ];
 
@@ -9905,6 +9907,127 @@ async function exportPlatformPpt(R){
   showToast('تم توليد العرض');
 }
 
+/* ============================================================
+   المنشآت والسجلات التجارية — المشاريع التي لديها سجل تجاري، مع تصنيف جامعية/خارجية وتصدير Excel
+   التصنيف التلقائي: بريد العضو (@qu.edu.sa = جامعة القصيم، وأي نطاق جامعي آخر = جامعة أخرى).
+   التعديل اليدوي يُحفظ في company_class (للمنشأة) و member_class (للعضو) ويتقدم على التلقائي.
+   ============================================================ */
+const CO_KEYS = ['f1_9','f1_9b','f2_1','f2_2','f2_3','f2_6','f2_7','f2_9'];
+let CO = { rows:null, canEdit:true, q:'', city:'', crs:'', qu:'', any:'', err:'' };
+const coMemAuto = email=>{ const e=String(email||'').trim().toLowerCase(); if(!e.includes('@')) return null;
+  const [loc,dom]=e.split('@');
+  if(/(^|\.)qu\.edu\.sa$/.test(dom)) return /^\d{7,10}$/.test(loc) ? 'qu' : 'qustaff';          // رقم جامعي = طالب، وغيره منسوب/موظف
+  if(/(^|\.)(std|student|students|stu|s)\.[a-z0-9.-]+\.(edu|ac)/.test(dom) || /^\d{7,10}$/.test(loc) && /\.(edu|ac)(\.[a-z]{2})?$/.test(dom)) return 'other';  // بريد طالب في جامعة أخرى
+  if(/\.(edu|ac)(\.[a-z]{2})?$/.test(dom)) return 'otherx';                                       // بريد جامعي غير مؤكد (طالب أو منسوب)
+  return null; };
+const CO_ST = { qu:'طالب جامعة القصيم', other:'طالب جامعة أخرى', no:'غير طالب', qustaff:'منسوب جامعة القصيم (غير طالب)', otherx:'بريد جامعة أخرى (غير مؤكد — راجعه)' };
+async function coLoad(){
+  CO.err='';
+  const hit = await sb.from('form_answers').select('form_id').eq('field_key','f2_1').eq('value_text','نعم');
+  if(hit.error) throw hit.error;
+  const ids = [...new Set((hit.data||[]).map(x=>x.form_id))];
+  const forms=[], ans=[], mem=[];
+  for(const c of chunkArr(ids,40)){
+    const [f,a,m] = await Promise.all([
+      sb.from('verification_forms').select('id, project_id, status').in('id',c).eq('status','submitted'),
+      sb.from('form_answers').select('form_id, field_key, value_text, value_json').in('form_id',c).in('field_key',CO_KEYS),
+      sb.from('team_members').select('id, form_id, full_name, phone, email, role_in_project, specialization, title_in_entity, is_leader, order_index').in('form_id',c).order('order_index'),
+    ]);
+    if(f.error) throw f.error; if(a.error) throw a.error; if(m.error) throw m.error;
+    forms.push(...(f.data||[])); ans.push(...(a.data||[])); mem.push(...(m.data||[]));
+  }
+  const pids=[...new Set(forms.map(f=>f.project_id))], projs=[];
+  for(const c of chunkArr(pids,80)){ const {data,error}=await sb.from('eligible_projects').select('project_id, project_name, track, team_leader_name').in('project_id',c); if(error) throw error; projs.push(...(data||[])); }
+  const P={}; projs.forEach(p=>P[p.project_id]=p);
+  const A={}; ans.forEach(a=>{ (A[a.form_id]=A[a.form_id]||{})[a.field_key]=(a.value_text!==null&&a.value_text!=='')?a.value_text:a.value_json; });
+  const M={}; mem.forEach(m=>{ (M[m.form_id]=M[m.form_id]||[]).push(m); });
+  let CC={}, MC={}; CO.canEdit=true;
+  const [cc,mc] = await Promise.all([ sb.from('company_class').select('*'), sb.from('member_class').select('*') ]);
+  if(cc.error||mc.error){ CO.canEdit=false; CO.err=(cc.error||mc.error).message; } else { (cc.data||[]).forEach(x=>CC[x.form_id]=x); (mc.data||[]).forEach(x=>MC[x.member_id]=x.status); }
+  CO.rows = forms.map(f=>{
+    const a=A[f.id]||{}, p=P[f.project_id]||{}, cl=CC[f.id]||{};
+    let city=finVal(a.f1_9); if(city==='مدينة أخرى') city=finVal(a.f1_9b)||'مدينة أخرى';
+    const seen=new Set(); const members=(M[f.id]||[]).filter(m=>{ const k=String(m.full_name||'').trim()+'|'+String(m.email||'').trim().toLowerCase(); if(seen.has(k)) return false; seen.add(k); return true; }).map(m=>{ const auto=coMemAuto(m.email), man=MC[m.id]||null; return Object.assign({},m,{auto,manual:man,eff:man||auto}); });
+    const autoQu = members.some(m=>m.eff==='qu'), autoAny = members.some(m=>m.eff==='qu'||m.eff==='other');
+    return { form_id:f.id, project_id:f.project_id, name:p.project_name||f.project_id, track:p.track||'', leader:p.team_leader_name||(members.find(m=>m.is_leader)||{}).full_name||'',
+      facility:finVal(a.f2_2), crNo:finVal(a.f2_3), crStatus:finVal(a.f2_6)||finVal(a.f2_9), crRole:finVal(a.f2_7), city:city||'غير محدد',
+      members, quMan:cl.qu_student||null, anyMan:cl.any_univ||null, note:cl.note||'',
+      qu: cl.qu_student ? cl.qu_student==='yes' : autoQu, any: cl.any_univ ? cl.any_univ==='yes' : autoAny };
+  }).sort((a,b)=>String(a.project_id).localeCompare(String(b.project_id),'en',{numeric:true}));
+}
+const coYN = (v,man)=> (v?'نعم':'لا') + (man?' (يدوي)':'');
+function coFiltered(){ const q=CO.q.trim();
+  return CO.rows.filter(r=>(!CO.city||r.city===CO.city)&&(!CO.crs||r.crStatus===CO.crs)&&(!CO.qu||(CO.qu==='yes')===r.qu)&&(!CO.any||(CO.any==='yes')===r.any)
+    &&(!q||(r.name+' '+r.facility+' '+r.crNo+' '+r.project_id+' '+r.members.map(m=>m.full_name).join(' ')).includes(q))); }
+async function renderCompaniesTab(){
+  const el=document.getElementById('view-companies');
+  if(!CO.rows){ el.innerHTML='<div class="card">جارٍ التحميل…</div>'; try{ await coLoad(); }catch(e){ el.innerHTML=`<div class="card"><b>تعذّر تحميل البيانات.</b><br>${escHtml(e.message||'')}</div>`; return; } }
+  const R=CO.rows, L=coFiltered();
+  const cities=[...new Set(R.map(r=>r.city))].sort((a,b)=>a.localeCompare(b,'ar')), crss=[...new Set(R.map(r=>r.crStatus).filter(Boolean))];
+  const nQu=R.filter(r=>r.qu).length, nAny=R.filter(r=>r.any).length;
+  const kp=(n,l)=>`<div style="background:#F2FCFA;border:1px solid #E3E8EE;border-radius:10px;padding:10px 14px;min-width:150px"><div style="font-size:24px;font-weight:800;color:#14144F">${n}</div><div style="font-size:12px;color:#556">${l}</div></div>`;
+  const opt=(arr,cur,all)=>`<option value="">${all}</option>`+arr.map(x=>`<option value="${escHtml(x)}" ${cur===x?'selected':''}>${escHtml(x)}</option>`).join('');
+  const yn=(cur,all)=>`<option value="">${all}</option><option value="yes" ${cur==='yes'?'selected':''}>نعم</option><option value="no" ${cur==='no'?'selected':''}>لا</option>`;
+  el.innerHTML=`
+   <div class="section-title-row"><div><h2>المنشآت والسجلات التجارية</h2><p>المشاريع المُرسَلة التي لديها سجل تجاري، مع أعضاء الفريق وتصنيف جامعية/خارجية. التصنيف التلقائي من بريد العضو ويمكن تعديله يدويًا.</p></div>
+     <button class="btn btn-primary" id="coXls">${icon('download',{size:13})} تصدير Excel</button></div>
+   ${CO.canEdit?'':`<div class="card" style="margin-bottom:14px;border-color:#FCC242"><b>التعديل اليدوي غير مفعّل:</b> شغّل الملف <code>add-company-class.sql</code> في Supabase ثم حدّث الصفحة. التصنيف التلقائي يعمل في الأثناء.</div>`}
+   <div class="card" style="margin-bottom:14px"><div style="display:flex;gap:12px;flex-wrap:wrap">${kp(R.length,'منشأة لديها سجل تجاري')}${kp(nQu,'شركات طلاب جامعة القصيم')}${kp(nAny,'شركات طلاب أي جامعة')}${kp(R.length-nAny,'شركات خارجية (غير جامعية)')}</div></div>
+   <div class="card">
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
+      <input type="text" id="coQ" placeholder="بحث: منشأة، رقم سجل، مشروع، عضو…" value="${escHtml(CO.q)}" style="max-width:260px">
+      <select id="coQu" style="max-width:190px">${yn(CO.qu,'طلاب جامعة القصيم: الكل')}</select>
+      <select id="coAny" style="max-width:190px">${yn(CO.any,'طلاب أي جامعة: الكل')}</select>
+      <select id="coCity" style="max-width:170px">${opt(cities,CO.city,'كل المدن')}</select>
+      <select id="coCrs" style="max-width:170px">${opt(crss,CO.crs,'كل حالات السجل')}</select>
+      <span style="color:#667;font-size:12.5px">${L.length} منشأة</span></div>
+    <div style="overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="text-align:right;border-bottom:2px solid #E3E8EE"><th style="padding:6px">المشروع</th><th>المنشأة / رقم السجل</th><th>المدينة</th><th>الأعضاء</th><th>جامعة القصيم</th><th>أي جامعة</th><th></th></tr></thead><tbody>
+    ${L.map(r=>`<tr style="border-bottom:1px solid #EEF1F5;vertical-align:top"><td style="padding:8px 6px;max-width:220px"><b>${escHtml(r.name)}</b><div style="color:#667;font-size:12px">${escHtml(r.project_id)}</div></td>
+      <td>${escHtml(r.facility||'—')}<div dir="ltr" style="text-align:right;color:#667;font-size:12px">${escHtml(r.crNo||'—')}${r.crStatus?' · '+escHtml(r.crStatus):''}</div></td><td>${escHtml(r.city)}</td>
+      <td style="font-size:12.5px">${r.members.map(m=>`${escHtml(m.full_name)}${m.is_leader?' ★':''} <span style="color:${m.eff==='qu'?'#00846E':m.eff==='other'?'#3D5A99':m.eff==='otherx'?'#B45309':'#999'}">${m.eff?CO_ST[m.eff]:'—'}${m.manual?' ✎':''}</span>`).join('<br>')}</td>
+      <td><b style="color:${r.qu?'#00846E':'#667'}">${coYN(r.qu,r.quMan)}</b></td><td><b style="color:${r.any?'#00846E':'#667'}">${coYN(r.any,r.anyMan)}</b></td>
+      <td><button class="btn btn-ghost btn-sm" data-coe="${r.form_id}">تعديل</button></td></tr>`).join('')||'<tr><td colspan="7" style="padding:16px;color:#667">لا توجد نتائج</td></tr>'}
+    </tbody></table></div></div>`;
+  const $=s=>el.querySelector(s);
+  let t; $('#coQ').addEventListener('input',e=>{ CO.q=e.target.value; clearTimeout(t); t=setTimeout(()=>{ renderCompaniesTab().then(()=>{ const i=document.querySelector('#view-companies #coQ'); i.focus(); i.setSelectionRange(i.value.length,i.value.length); }); },250); });
+  $('#coQu').onchange=e=>{ CO.qu=e.target.value; renderCompaniesTab(); }; $('#coAny').onchange=e=>{ CO.any=e.target.value; renderCompaniesTab(); };
+  $('#coCity').onchange=e=>{ CO.city=e.target.value; renderCompaniesTab(); }; $('#coCrs').onchange=e=>{ CO.crs=e.target.value; renderCompaniesTab(); };
+  $('#coXls').onclick=()=>coExport(coFiltered());
+  el.querySelectorAll('[data-coe]').forEach(b=>b.onclick=()=>coEdit(CO.rows.find(r=>r.form_id===b.dataset.coe)));
+}
+function coEdit(r){
+  if(!CO.canEdit){ showToast('شغّل add-company-class.sql أولًا لتفعيل التعديل'); return; }
+  const sel3=(id,cur)=>`<select id="${id}"><option value="">تلقائي</option><option value="yes" ${cur==='yes'?'selected':''}>نعم</option><option value="no" ${cur==='no'?'selected':''}>لا</option></select>`;
+  guideModal('تصنيف: '+escHtml(r.name), `
+    <div style="font-size:13px;color:#556;margin-bottom:10px">${escHtml(r.facility||'')} ${r.crNo?'· سجل '+escHtml(r.crNo):''}</div>
+    <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:14px"><div class="field-inline" style="flex:1;min-width:200px"><label class="flabel">شركة طلاب جامعة القصيم</label>${sel3('ceQu',r.quMan)}</div><div class="field-inline" style="flex:1;min-width:200px"><label class="flabel">شركة طلاب أي جامعة</label>${sel3('ceAny',r.anyMan)}</div></div>
+    <div class="flabel" style="margin-bottom:6px">حالة كل عضو (تتحكم بالتصنيف التلقائي للمنشأة)</div>
+    ${r.members.map(m=>`<div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid #EEF1F5"><div style="flex:1;font-size:13px"><b>${escHtml(m.full_name)}</b>${m.is_leader?' ★':''}<div dir="ltr" style="text-align:right;color:#667;font-size:12px">${escHtml(m.email||'')}</div></div>
+      <select data-cm="${m.id}" style="max-width:190px"><option value="">تلقائي (${m.auto?CO_ST[m.auto]:'غير محدد'})</option>${['qu','other','no'].map(k=>`<option value="${k}" ${m.manual===k?'selected':''}>${CO_ST[k]}</option>`).join('')}</select></div>`).join('')}
+    <div class="field-inline" style="margin-top:12px"><label class="flabel">ملاحظة</label><input type="text" id="ceNote" value="${escHtml(r.note||'')}"></div>`,
+  async ov=>{
+    const v=s=>ov.querySelector(s).value||null;
+    const cr=await sb.from('company_class').upsert({ form_id:r.form_id, qu_student:v('#ceQu'), any_univ:v('#ceAny'), note:v('#ceNote'), updated_at:new Date().toISOString() },{onConflict:'form_id'});
+    if(cr.error){ showToast('تعذّر الحفظ: '+cr.error.message); return false; }
+    for(const s of ov.querySelectorAll('[data-cm]')){
+      const id=+s.dataset.cm, val=s.value;
+      const x = val ? await sb.from('member_class').upsert({member_id:id,status:val,updated_at:new Date().toISOString()},{onConflict:'member_id'}) : await sb.from('member_class').delete().eq('member_id',id);
+      if(x.error){ showToast('تعذّر حفظ عضو: '+x.error.message); return false; }
+    }
+    showToast('تم الحفظ'); CO.rows=null; renderCompaniesTab();
+  });
+}
+function coExport(L){
+  if(typeof XLSX==='undefined'){ showToast('مكتبة Excel غير محمّلة'); return; }
+  const ws1=L.map(r=>({'رقم المشروع':r.project_id,'اسم المشروع':r.name,'المسار':r.track,'اسم المنشأة':r.facility,'رقم السجل التجاري':r.crNo,'حالة السجل':r.crStatus,'المدينة':r.city,'قائد الفريق':r.leader,'صفة القائد في المنشأة':r.crRole,
+    'عدد الأعضاء':r.members.length,'شركة طلاب جامعة القصيم':r.qu?'نعم':'لا','مصدر تصنيف القصيم':r.quMan?'يدوي':'تلقائي','شركة طلاب أي جامعة':r.any?'نعم':'لا','مصدر تصنيف أي جامعة':r.anyMan?'يدوي':'تلقائي','ملاحظة':r.note}));
+  const ws2=[]; L.forEach(r=>r.members.forEach(m=>ws2.push({'رقم المشروع':r.project_id,'اسم المشروع':r.name,'اسم المنشأة':r.facility,'رقم السجل التجاري':r.crNo,'المدينة':r.city,'اسم العضو':m.full_name,'قائد الفريق':m.is_leader?'نعم':'','دوره في المشروع':m.role_in_project||'','المسمى في المنشأة':m.title_in_entity||'','الجوال':m.phone||'','البريد الإلكتروني':m.email||'',
+    'هل هو طالب؟':(m.eff==='qu'||m.eff==='other')?'نعم':(m.eff==='otherx'?'غير مؤكد':'لا / غير محدد'),'حالة العضو':m.eff?CO_ST[m.eff]:'غير طالب / غير محدد','المصدر':m.manual?'يدوي':(m.auto?'تلقائي (البريد)':'—')})));
+  const wb=XLSX.utils.book_new(); [['المنشآت',ws1],['أعضاء الفريق',ws2]].forEach(([n,d])=>{ const w=XLSX.utils.json_to_sheet(d); w['!cols']=Object.keys(d[0]||{}).map(k=>({wch:Math.min(34,Math.max(12,k.length+4))})); XLSX.utils.book_append_sheet(wb,w,n); });
+  wb.Workbook={Views:[{RTL:true}]};
+  XLSX.writeFile(wb,`المنشآت_والسجلات_التجارية_${new Date().toISOString().slice(0,10)}.xlsx`);
+}
+
 /* ---------------- عرض شامل ---------------- */
 function renderAll(){
   renderTabs();
@@ -9921,6 +10044,7 @@ function renderAll(){
   if(activeTab==='datacenter') renderDataCenterTab();
   if(activeTab==='guide') renderGuideAdmin();
   if(activeTab==='platformreport') renderPlatformReportTab();
+  if(activeTab==='companies') renderCompaniesTab();
   if(activeTab==='review') renderReview();
   if(activeTab==='judging') renderJudgingTab();
   if(activeTab==='builder') renderBuilder();
