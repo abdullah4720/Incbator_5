@@ -9709,6 +9709,23 @@ async function collectPlatformReport(){
     const ck={}; sv.filter(x=>!x.hidden).forEach(x=>(x.cats||[]).forEach(c=>{ ck[c]=(ck[c]||0)+1; }));
     R.guide.byCat = GUIDE_CATS.map(c=>[c[1],ck[c[0]]||0]).filter(x=>x[1]).sort((a,b)=>b[1]-a[1]);
   });
+  await prSafe(R,'استبيان المشاركين', async()=>{
+    await svLoad();
+    const S=svSubmitted(), M=svMQ(), PQ=svPQ(), PL=svProjList(), D=PL.filter(p=>SV.pa[p.form_id]), A=p=>SV.pa[p.form_id].answers||{};
+    const avg=k=>{ const q=SV.qs.find(x=>x.qkey===k); if(!q) return null; const v=S.map(m=>SV.resp[m.id].answers[k]).filter(x=>typeof x==='number'); return v.length?v.reduce((x,y)=>x+y,0)/v.length:null; };
+    const nq=M.find(q=>q.qtype==='scale10'); let nps=null;
+    if(nq){ const v=S.map(m=>SV.resp[m.id].answers[nq.qkey]).filter(x=>typeof x==='number'); if(v.length) nps=Math.round((v.filter(x=>x>=9).length-v.filter(x=>x<=6).length)/v.length*100); }
+    const rated=M.filter(q=>q.qtype==='scale5'&&!['b_before','b_after'].includes(q.qkey)).map(q=>[q.label.replace(/^قيّم:\s*/,''),avg(q.qkey)]).filter(x=>x[1]!=null);
+    const sum=k=>D.reduce((t,p)=>t+(+A(p)[k]||0),0), has=k=>PQ.some(q=>q.qkey===k);
+    const ev={}; S.forEach(m=>{ M.filter(q=>q.qtype==='events').forEach(q=>{ const a=SV.resp[m.id].answers[q.qkey]; (Array.isArray(a)?a:[]).forEach(e=>{ const k=(e.event||'').trim(); if(!k) return; (ev[k]=ev[k]||new Set()).add(m.project_id); }); }); });
+    const fundBands={}; D.forEach(p=>{ const f=A(p).p_fund; if(f) fundBands[f]=(fundBands[f]||0)+1; });
+    R.svy={ total:SV.mem.length, sub:S.length, rate:SV.mem.length?Math.round(S.length/SV.mem.length*100):0, nps, rated:rated.sort((a,b)=>b[1]-a[1]),
+      before:avg('b_before'), after:avg('b_after'), events:Object.entries(ev).map(([k,v])=>[k,v.size]).sort((a,b)=>b[1]-a[1]),
+      projTotal:PL.length, projDone:D.length, estab:D.filter(p=>/^تأسست/.test(A(p).p_legal||'')).length,
+      jobs:has('p_jobs_ft')?sum('p_jobs_ft')+sum('p_jobs_pt'):null, newJobs:has('p_jobs_new')?sum('p_jobs_new'):null,
+      funded:D.filter(p=>A(p).p_fund&&A(p).p_fund!=='لم يحصل على تمويل').length, revenue:D.filter(p=>A(p).p_rev&&A(p).p_rev!=='لا توجد إيرادات بعد').length,
+      fundBands:(PQ.find(q=>q.qkey==='p_fund')||{options:[]}).options.map(o=>[o,fundBands[o]||0]) };
+  });
   return R;
 }
 const prN = v=> (v==null||isNaN(v))?'—':Number(v).toLocaleString('ar-SA-u-nu-latn');
@@ -9882,6 +9899,21 @@ async function exportPlatformPpt(R){
     chart(s,'bar',(g.byOrg||[]).slice(0,8),{x:0.6,y:2.9,w:6.2,h:4},'الخدمات حسب الجهة');
     chart(s,'bar',g.byCat||[],{x:7,y:2.9,w:5.7,h:4},'الخدمات حسب نوع الدعم'); }
 
+  // استبيان المشاركين + الأثر الاقتصادي (يظهر عند وجود إجابات)
+  const sv=R.svy;
+  if(sv && sv.sub){ const s=base('رضا المشاركين ومدى الاستفادة',`استبيان المشاركين — ${prN(sv.sub)} من ${prN(sv.total)} عضوًا (${sv.rate}%)`);
+    const k=[[sv.rate+'%','نسبة الاستجابة']]; if(sv.nps!=null) k.push([String(sv.nps),'مؤشر التوصية NPS']);
+    if(sv.before!=null&&sv.after!=null) k.push([sv.before.toFixed(1)+' ← '+sv.after.toFixed(1),'جاهزية المشروع قبل ← بعد']);
+    if(sv.rated.length) k.push([(sv.rated.reduce((t,x)=>t+x[1],0)/sv.rated.length).toFixed(2)+' / 5','متوسط تقييم البرنامج']);
+    kpis(s,k,1.5,1.2);
+    chart(s,'bar',sv.rated.map(x=>[x[0],+x[1].toFixed(2)]),{x:0.6,y:2.9,w:6.6,h:4},'التقييم حسب عنصر البرنامج (من 5)');
+    chart(s,'bar',sv.events.slice(0,8),{x:7.4,y:2.9,w:5.3,h:4},'المشاركات الخارجية (عدد المشاريع)'); }
+  if(sv && sv.projDone){ const s=base('الأثر الاقتصادي للمشاريع',`بيانات ${prN(sv.projDone)} مشروعًا من ${prN(sv.projTotal)} (إجابة واحدة لكل مشروع)`);
+    const k=[[prN(sv.estab),'مشاريع لها منشأة قائمة']]; if(sv.jobs!=null) k.push([prN(sv.jobs),'إجمالي العاملين']); if(sv.newJobs!=null) k.push([prN(sv.newJobs),'وظائف مستحدثة']);
+    k.push([prN(sv.funded),'مشاريع حصلت على تمويل']); k.push([prN(sv.revenue),'مشاريع لديها إيرادات']);
+    kpis(s,k,1.5,1.2);
+    chart(s,'bar',sv.fundBands.map(x=>[x[0],x[1]]),{x:0.6,y:2.9,w:12.1,h:4},'المشاريع حسب شريحة التمويل'); }
+
   // 14) مكونات المنصة
   { const s=base('مكوّنات المنصة','منظومة رقمية متكاملة على بيانات موحدة');
     const m=[['التسجيل والتحقق','نموذج ديناميكي، رفع ملفات، حفظ تلقائي، رصد التكرار'],['المراجعة والفرز','فحص المتطلبات، ترشيح، تقييم جاهزية بالذكاء الاصطناعي'],['بوابة المحكّمين','لجان وجولات ومعايير، تقييم إلكتروني ونتائج لحظية'],['الحفل الختامي','تأكيد الحضور، المدعوون، المقاعد، التحضير، الشهادات'],['شركاء النجاح','بوابة الشركاء، بيانات التكريم والممثلين والخدمات'],['دليل الشركاء','15 جهة وأكثر من 100 خدمة، بحث، مفضلة، مساعد ذكي'],['لوحة التحكم','أدوار وصلاحيات، تقارير، تصدير Excel وPowerPoint'],['البنية التقنية','Supabase وVercel، أمان على مستوى الصفوف (RLS)']];
@@ -9962,15 +9994,16 @@ function coFiltered(){ const q=CO.q.trim();
   return CO.rows.filter(r=>(!CO.city||r.city===CO.city)&&(!CO.crs||r.crStatus===CO.crs)&&(!CO.qu||(CO.qu==='yes')===r.qu)&&(!CO.any||(CO.any==='yes')===r.any)
     &&(!q||(r.name+' '+r.facility+' '+r.crNo+' '+r.project_id+' '+r.members.map(m=>m.full_name).join(' ')).includes(q))); }
 /* ================= الاستبيان: إعدادات + منشئ الأسئلة + النتائج ================= */
-const SV = { st:null, qs:null, resp:null, mem:null, tab:'results', q:'' };
-const SV_TYPES = { scale5:'تقييم 1–5', scale10:'تقييم 0–10 (NPS)', single:'اختيار واحد', multi:'اختيار متعدد', yesno:'نعم / لا', text:'نص قصير', long:'نص طويل', events:'فعاليات ومشاركات' };
+const SV = { st:null, qs:null, resp:null, mem:null, pa:{}, tab:'results', q:'' };
+const SV_TYPES = { scale5:'تقييم 1–5', scale10:'تقييم 0–10 (NPS)', single:'اختيار واحد', multi:'اختيار متعدد', yesno:'نعم / لا', text:'نص قصير', long:'نص طويل', events:'فعاليات ومشاركات', number:'رقم' };
 const svUrl = ()=> new URL('survey.html', location.href).href.split('?')[0];
 async function svLoad(){
-  const [st, qs, resp, elig] = await Promise.all([
+  const [st, qs, resp, elig, pa] = await Promise.all([
     sb.from('survey_settings').select('*').eq('id',1).maybeSingle(),
     sb.from('survey_questions').select('*').order('order_index').order('id'),
     fetchAllRows('survey_responses','member_id, form_id, answers, status, submitted_at, updated_at, cert_code','member_id'),
     sb.rpc('ceremony_eligible_forms'),
+    fetchAllRows('survey_project_answers','form_id, answers, updated_by_name, updated_at','form_id').catch(()=>[]),
   ]);
   if(st.error) throw st.error; if(qs.error) throw qs.error; if(elig.error) throw elig.error;
   const eligSet = new Set((elig.data||[]).map(x=>typeof x==='object'&&x!==null?Object.values(x)[0]:x));
@@ -9981,8 +10014,9 @@ async function svLoad(){
   ]);
   const pm={}; projects.forEach(p=>pm[p.project_id]=p.project_name); const fm={}; forms.forEach(f=>fm[f.id]=f);
   SV.mem = members.filter(m=>eligSet.has(m.form_id) && fm[m.form_id]).map(m=>Object.assign({}, m, { project_id:fm[m.form_id].project_id, project:pm[fm[m.form_id].project_id]||fm[m.form_id].project_id }));
-  SV.st = st.data || { id:1, is_open:false }; SV.qs = qs.data||[]; SV.resp = {}; resp.forEach(r=>SV.resp[r.member_id]=r);
+  SV.st = st.data || { id:1, is_open:false }; SV.qs = qs.data||[]; SV.resp = {}; resp.forEach(r=>SV.resp[r.member_id]=r); SV.pa = {}; (pa||[]).forEach(x=>SV.pa[x.form_id]=x);
 }
+const svMQ = ()=>SV.qs.filter(q=>q.is_active&&q.scope!=='project'), svPQ = ()=>SV.qs.filter(q=>q.is_active&&q.scope==='project');
 const svFmtEv = e => [e.event, e.role, e.result, e.supported?('دعم الحاضنة: '+e.supported):'', e.scope, e.year].filter(Boolean).join(' — ');
 const svAnsText = (q,a)=>{ if(a==null||a==='') return ''; if(q.qtype==='events') return (Array.isArray(a)?a:[]).map(svFmtEv).join(' | '); if(Array.isArray(a)) return a.join('، '); return String(a); };
 async function renderSurveyTab(force){
@@ -9999,14 +10033,14 @@ async function renderSurveyTab(force){
       <button class="btn btn-ghost" id="svCopy">نسخ الرابط</button>
     </div>
     <div style="font-size:12.5px;color:#5B6B7B;margin-top:8px">الشهادة تظهر للعضو فور إرسال الاستبيان. وهي منفصلة عن شهادة حضور الحفل. الإجابات مرتبطة باسم العضو.</div>
-    <div style="display:flex;gap:6px;margin-top:14px;flex-wrap:wrap">${tb('results','النتائج')}${tb('qs','الأسئلة')}${tb('settings','النص والشهادة')}${tb('pending','لم يكملوا ('+(total-sub)+')')}<span style="flex:1"></span><button class="btn btn-ghost" id="svXls">تصدير Excel</button><button class="btn btn-ghost" id="svRef">تحديث</button></div></div>
+    <div style="display:flex;gap:6px;margin-top:14px;flex-wrap:wrap">${tb('results','النتائج')}${tb('proj','بيانات المشاريع')}${tb('qs','الأسئلة')}${tb('settings','النص والشهادة')}${tb('pending','لم يكملوا ('+(total-sub)+')')}<span style="flex:1"></span><button class="btn btn-ghost" id="svXls">تصدير Excel</button><button class="btn btn-ghost" id="svRef">تحديث</button></div></div>
     <div id="svBody"></div>`;
   const $=s=>el.querySelector(s);
   $('#svOpen').onchange=async e=>{ const { error } = await sb.from('survey_settings').upsert({ id:1, is_open:e.target.checked }); if(error){ showToast('تعذّر الحفظ: '+error.message); e.target.checked=!e.target.checked; return; } SV.st.is_open=e.target.checked; showToast(e.target.checked?'تم فتح الاستبيان':'تم إغلاق الاستبيان'); };
   $('#svCopy').onclick=()=>{ $('#svLink').select(); try{ navigator.clipboard.writeText(svUrl()); showToast('تم نسخ الرابط'); }catch(e){ document.execCommand('copy'); showToast('تم نسخ الرابط'); } };
   $('#svRef').onclick=()=>renderSurveyTab(true); $('#svXls').onclick=svExport;
   el.querySelectorAll('[data-svt]').forEach(b=>b.onclick=()=>{ SV.tab=b.dataset.svt; renderSurveyTab(); });
-  ({ results:svResults, qs:svQuestions, settings:svSettings, pending:svPending })[SV.tab]($('#svBody'));
+  ({ results:svResults, proj:svProj, qs:svQuestions, settings:svSettings, pending:svPending })[SV.tab]($('#svBody'));
 }
 function svSettings(box){
   const s=SV.st, sg=(s.cert_signers&&s.cert_signers.length?s.cert_signers:[{},{},{}]).concat([{},{},{}]).slice(0,3);
@@ -10028,11 +10062,11 @@ function svQuestions(box){
   const bySec=[]; SV.qs.forEach(q=>{ let s=bySec.find(x=>x.n===q.section); if(!s){ s={n:q.section,a:[]}; bySec.push(s); } s.a.push(q); });
   box.innerHTML=`<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><h3 style="margin:0">أسئلة الاستبيان (${SV.qs.length})</h3><button class="btn btn-primary" id="sqAdd">＋ سؤال جديد</button></div>
    <div style="font-size:12.5px;color:#5B6B7B;margin-bottom:10px">ترتيب الأقسام حسب أول سؤال فيها. التعديل ينعكس فورًا على من لم يُرسل بعد؛ ومن أرسل تبقى إجاباته كما هي.</div>
-   ${bySec.map(s=>`<div style="margin:14px 0 6px;font-weight:800;color:#14144F">${escHtml(s.n)}</div>`+s.a.map(q=>{ const used=Object.values(SV.resp).filter(r=>r.answers&&r.answers[q.qkey]!=null).length;
+   ${bySec.map(s=>`<div style="margin:14px 0 6px;font-weight:800;color:#14144F">${escHtml(s.n)}</div>`+s.a.map(q=>{ const used=q.scope==='project'?Object.values(SV.pa).filter(r=>r.answers&&r.answers[q.qkey]!=null).length:Object.values(SV.resp).filter(r=>r.answers&&r.answers[q.qkey]!=null).length;
      return `<div style="display:flex;gap:8px;align-items:center;padding:9px 10px;border:1px solid #E3E8EE;border-radius:10px;margin-bottom:6px;background:${q.is_active?'#fff':'#F6F7F9'};opacity:${q.is_active?1:.65}">
       <span style="display:flex;flex-direction:column;gap:2px"><button class="btn btn-ghost" style="padding:0 7px;line-height:1.1" data-up="${q.id}">▲</button><button class="btn btn-ghost" style="padding:0 7px;line-height:1.1" data-dn="${q.id}">▼</button></span>
       <div style="flex:1;min-width:0"><div style="font-weight:700">${escHtml(q.label)}${q.required?' <span style="color:#B3261E">*</span>':''}</div>
-      <div style="font-size:12px;color:#5B6B7B">${SV_TYPES[q.qtype]||q.qtype}${q.condition&&q.condition.key?' · شرطي':''}${used?` · ${used} إجابة`:''}${q.is_active?'':' · مخفي'}</div></div>
+      <div style="font-size:12px;color:#5B6B7B">${SV_TYPES[q.qtype]||q.qtype}${q.scope==='project'?' · <b style="color:#9B05B9">للمشروع</b>':''}${q.condition&&q.condition.key?' · شرطي':''}${used?` · ${used} إجابة`:''}${q.is_active?'':' · مخفي'}</div></div>
       <button class="btn btn-ghost" data-ed="${q.id}">تعديل</button><button class="btn btn-ghost" data-tg="${q.id}">${q.is_active?'إخفاء':'إظهار'}</button><button class="btn btn-ghost" style="color:#B3261E" data-del="${q.id}">حذف</button></div>`; }).join('')).join('')}</div>`;
   const find=id=>SV.qs.find(q=>q.id==id);
   box.querySelector('#sqAdd').onclick=()=>svQForm(null);
@@ -10050,6 +10084,7 @@ function svQForm(q){
    <div class="field-inline"><label class="flabel">نص السؤال</label><input type="text" id="sqL" value="${escHtml(q.label||'')}"></div>
    <div class="field-inline"><label class="flabel">توضيح تحت السؤال (اختياري)</label><input type="text" id="sqH" value="${escHtml(q.hint||'')}"></div>
    <div style="display:flex;gap:10px;flex-wrap:wrap"><div class="field-inline" style="flex:1;min-width:200px"><label class="flabel">القسم</label><input type="text" id="sqS" list="sqSl" value="${escHtml(q.section||'')}"><datalist id="sqSl">${secs.map(s=>`<option value="${escHtml(s)}">`).join('')}</datalist></div>
+   <div class="field-inline" style="flex:1;min-width:200px"><label class="flabel">من يجيب؟</label><select id="sqSc"><option value="member" ${q.scope!=='project'?'selected':''}>كل عضو (إجابة لكل عضو)</option><option value="project" ${q.scope==='project'?'selected':''}>المشروع (إجابة واحدة للفريق)</option></select></div>
    <div class="field-inline" style="flex:1;min-width:200px"><label class="flabel">نوع السؤال</label><select id="sqT">${Object.entries(SV_TYPES).map(([k,v])=>`<option value="${k}" ${q.qtype===k?'selected':''}>${v}</option>`).join('')}</select></div></div>
    <div class="field-inline" id="sqOw"><label class="flabel" id="sqOl">الخيارات (خيار في كل سطر)</label><textarea id="sqO" rows="5">${escHtml((q.options||[]).join('\n'))}</textarea></div>
    <label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="sqR" ${q.required?'checked':''}> إجابة إلزامية</label>
@@ -10061,7 +10096,7 @@ function svQForm(q){
      if(['single','multi'].includes(t)&&opts.length<2){ showToast('أضف خيارين على الأقل'); return false; }
      const ck=g('sqCk').value, cv=g('sqCv').value.split(/[,،\n]/).map(x=>x.trim()).filter(Boolean);
      if(ck&&!cv.length){ showToast('اكتب قيمة شرط الظهور'); return false; }
-     const row={ label, hint:g('sqH').value.trim()||null, section:g('sqS').value.trim()||'عام', qtype:t, options:needOpt?opts:[], required:g('sqR').checked, condition:ck?{key:ck,in:cv}:null };
+     const row={ label, hint:g('sqH').value.trim()||null, section:g('sqS').value.trim()||'عام', qtype:t, scope:g('sqSc').value, options:needOpt?opts:[], required:g('sqR').checked, condition:ck?{key:ck,in:cv}:null };
      let res;
      if(n){ row.qkey='q_'+Math.random().toString(36).slice(2,9); row.order_index=(Math.max(0,...SV.qs.map(x=>x.order_index||0)))+1; row.is_active=true; res=await sb.from('survey_questions').insert(row).select().single(); }
      else res=await sb.from('survey_questions').update(row).eq('id',q.id).select().single();
@@ -10070,9 +10105,36 @@ function svQForm(q){
   const sync=()=>{ const t=ov.querySelector('#sqT').value; ov.querySelector('#sqOw').style.display=['single','multi','events'].includes(t)?'':'none'; ov.querySelector('#sqOl').textContent=t==='events'?'قائمة الفعاليات (فعالية في كل سطر) — يستطيع المشارك إضافة «أخرى» بنفسه':'الخيارات (خيار في كل سطر)'; };
   ov.querySelector('#sqT').onchange=sync; sync();
 }
+
+function svProjList(){ const m={}; SV.mem.forEach(x=>{ if(!m[x.form_id]) m[x.form_id]={ form_id:x.form_id, project_id:x.project_id, project:x.project, n:0 }; m[x.form_id].n++; }); return Object.values(m).sort((a,b)=>String(a.project_id).localeCompare(String(b.project_id),'ar',{numeric:true})); }
+function svProjRows(){ const Q=svPQ(); return svProjList().map(p=>{ const r=SV.pa[p.form_id], a=(r&&r.answers)||{}, o={ 'المشروع':p.project, 'رقم المشروع':p.project_id, 'عدد الأعضاء':p.n, 'الحالة':r?'عُبّئت':'لم تُعبّأ', 'آخر تحديث بواسطة':r?r.updated_by_name||'':'', 'تاريخ التحديث':r?String(r.updated_at).slice(0,16).replace('T',' '):'' }; Q.forEach(q=>{ o[q.label]=svAnsText(q,a[q.qkey]); }); return o; }); }
+function svProj(box){
+  const Q=svPQ(), P=svProjList(), D=P.filter(p=>SV.pa[p.form_id]), A=p=>(SV.pa[p.form_id]||{}).answers||{};
+  if(!Q.length){ box.innerHTML='<div class="card">لا توجد أسئلة على مستوى المشروع. أضف سؤالاً واختر «المشروع» في خانة «من يجيب؟».</div>'; return; }
+  const kp=(n,l,c)=>`<div style="background:#F2FCFA;border:1px solid #E3E8EE;border-radius:10px;padding:10px 14px;min-width:130px"><div style="font-size:24px;font-weight:800;color:${c||'#14144F'}">${n}</div><div style="font-size:12px;color:#5B6B7B">${l}</div></div>`;
+  const sumK=k=>D.reduce((t,p)=>t+(+A(p)[k]||0),0), cnt=(k,vals)=>D.filter(p=>vals.includes(A(p)[k])).length;
+  const estab=cnt('p_legal',['تأسست منشأة قبل الالتحاق بالحاضنة','تأسست منشأة أثناء الحاضنة أو بعدها']);
+  const hasN=k=>Q.some(q=>q.qkey===k);
+  let top=kp(D.length+' / '+P.length,'مشاريع عبّأت بياناتها','#0A8F74');
+  if(hasN('p_legal')) top+=kp(estab,'مشاريع لها منشأة قائمة');
+  if(hasN('p_jobs_ft')) top+=kp(sumK('p_jobs_ft')+sumK('p_jobs_pt'),'إجمالي العاملين (كامل + جزئي)');
+  if(hasN('p_jobs_new')) top+=kp(sumK('p_jobs_new'),'وظائف مستحدثة بعد الحاضنة','#0A8F74');
+  if(hasN('p_fund')) top+=kp(D.filter(p=>A(p).p_fund&&A(p).p_fund!=='لم يحصل على تمويل').length,'مشاريع حصلت على تمويل');
+  if(hasN('p_rev')) top+=kp(D.filter(p=>A(p).p_rev&&A(p).p_rev!=='لا توجد إيرادات بعد').length,'مشاريع لديها إيرادات');
+  const bar=(l,n,tot)=>`<div style="display:flex;align-items:center;gap:8px;margin:3px 0;font-size:13px"><div style="width:42%;min-width:110px">${escHtml(l)}</div><div style="flex:1;background:#EEF1F5;border-radius:6px;height:14px"><div style="width:${tot?n/tot*100:0}%;height:100%;border-radius:6px;background:#00BF9C"></div></div><div style="width:70px;text-align:left;direction:ltr">${n} (${tot?Math.round(n/tot*100):0}%)</div></div>`;
+  const secs=[]; Q.forEach(q=>{ let s=secs.find(x=>x.n===q.section); if(!s){ s={n:q.section,a:[]}; secs.push(s); } s.a.push(q); });
+  let h=`<div class="card"><div style="display:flex;gap:10px;flex-wrap:wrap">${top}</div><div style="font-size:12.5px;color:#5B6B7B;margin-top:8px">الأرقام مجمّعة على مستوى المشروع (إجابة واحدة لكل مشروع)، وآخر تعديل هو المعتمد. تُستثنى المشاريع التي لم تُعبَّأ.</div></div>`;
+  secs.forEach(s=>{ h+=`<div class="card"><h3 style="margin:0 0 8px">${escHtml(s.n)}</h3>`+s.a.map(q=>{
+    const vals=D.map(p=>A(p)[q.qkey]).filter(x=>x!=null&&x!==''&&!(Array.isArray(x)&&!x.length)), n=vals.length; let body='';
+    if(q.qtype==='number'){ const sum=vals.reduce((x,y)=>x+(+y||0),0); body=n?`<div style="font-weight:800;color:#14144F">المجموع ${sum} · المتوسط ${(sum/n).toFixed(1)} · الأعلى ${Math.max(...vals.map(Number))}</div>`:'<small>لا إجابات.</small>'; }
+    else if(['single','yesno','multi'].includes(q.qtype)){ const c={}; vals.forEach(v=>(Array.isArray(v)?v:[v]).forEach(x=>c[x]=(c[x]||0)+1)); body=(q.options&&q.options.length&&q.qtype!=='multi'?q.options.filter(o=>c[o]!=null||true).map(o=>[o,c[o]||0]):Object.entries(c).sort((a,b)=>b[1]-a[1])).map(([k,v])=>bar(k,v,n)).join('')||'<small>لا إجابات.</small>'; }
+    else body=n?`<details><summary style="cursor:pointer;color:#1D1D63">عرض ${n} إجابة</summary>${D.filter(p=>A(p)[q.qkey]).map(p=>`<div style="padding:6px 0;border-top:1px solid #EEF1F5;font-size:13px">${escHtml(String(A(p)[q.qkey]))} <small style="color:#8A97A6">— ${escHtml(p.project)}</small></div>`).join('')}</details>`:'<small>لا إجابات.</small>';
+    return `<div style="padding:12px 0;border-top:1px solid #EEF1F5"><div style="font-weight:700;margin-bottom:6px">${escHtml(q.label)} <small style="color:#8A97A6;font-weight:400">(${n} مشروع)</small></div>${body}</div>`; }).join('')+'</div>'; });
+  box.innerHTML=h;
+}
 function svSubmitted(){ return SV.mem.filter(m=>(SV.resp[m.id]||{}).status==='submitted'); }
 function svResults(box){
-  const S=svSubmitted(), act=SV.qs.filter(q=>q.is_active);
+  const S=svSubmitted(), act=svMQ();
   if(!S.length){ box.innerHTML='<div class="card">لا توجد استجابات مُرسلة بعد.</div>'; return; }
   const ans=(m,q)=>SV.resp[m.id].answers[q.qkey];
   const bar=(l,n,tot,col)=>`<div style="display:flex;align-items:center;gap:8px;margin:3px 0;font-size:13px"><div style="width:42%;min-width:110px">${escHtml(l)}</div><div style="flex:1;background:#EEF1F5;border-radius:6px;height:14px"><div style="width:${tot?n/tot*100:0}%;height:100%;border-radius:6px;background:${col||'#00BF9C'}"></div></div><div style="width:70px;text-align:left;direction:ltr">${n} (${tot?Math.round(n/tot*100):0}%)</div></div>`;
@@ -10093,6 +10155,7 @@ function svResults(box){
     let body='';
     if(q.qtype==='scale5'||q.qtype==='scale10'){ const lo=q.qtype==='scale5'?1:0, hi=q.qtype==='scale5'?5:10; const a=vals.reduce((x,y)=>x+y,0)/(n||1); body=`<div style="font-weight:800;color:#14144F;margin-bottom:4px">المتوسط ${n?a.toFixed(2):'—'}</div>`+Array.from({length:hi-lo+1},(_,i)=>lo+i).map(k=>bar(String(k),vals.filter(v=>v===k).length,n,'#1D1D63')).join(''); }
     else if(['single','yesno','multi'].includes(q.qtype)){ const cnt={}; vals.forEach(v=>(Array.isArray(v)?v:[v]).forEach(x=>cnt[x]=(cnt[x]||0)+1)); body=Object.entries(cnt).sort((a,b)=>b[1]-a[1]).map(([k,v])=>bar(k,v,n)).join(''); }
+    else if(q.qtype==='number'){ const sum=vals.reduce((x,y)=>x+y,0); body=`<div style="font-weight:800;color:#14144F">المجموع ${sum} · المتوسط ${n?(sum/n).toFixed(1):'—'}</div>`; }
     else if(q.qtype==='events'){ const ev={}; S.forEach(m=>{ (Array.isArray(ans(m,q))?ans(m,q):[]).forEach(e=>{ const k=(e.event||'').trim(); if(!k) return; (ev[k]=ev[k]||{n:0,p:new Set(),c:!!e.custom,aw:0,sup:0}); ev[k].n++; ev[k].p.add(m.project_id); if(e.result==='جائزة أو ميدالية') ev[k].aw++; if(e.supported==='نعم') ev[k].sup++; }); });
       const rows=Object.entries(ev).sort((a,b)=>b[1].p.size-a[1].p.size);
       body=rows.length?`<table class="data-table" style="width:100%;font-size:13px"><thead><tr><th>الفعالية</th><th>مشاريع</th><th>أعضاء</th><th>جوائز</th><th>بدعم الحاضنة</th></tr></thead><tbody>${rows.map(([k,v])=>`<tr><td>${escHtml(k)}${v.c?' <small style="color:#9B05B9">(أخرى)</small>':''}</td><td>${v.p.size}</td><td>${v.n}</td><td>${v.aw}</td><td>${v.sup}</td></tr>`).join('')}</tbody></table><div style="font-size:12px;color:#5B6B7B;margin-top:4px">«مشاريع» = عدد المشاريع المختلفة (عدة أعضاء من مشروع واحد يُحسبون مرة)</div>`:'<small>لا مشاركات.</small>'; }
@@ -10109,12 +10172,12 @@ function svPending(box){
   box.querySelector('#spCopy').onclick=()=>{ const t=L.map(m=>m.phone).filter(Boolean).join('\n'); try{ navigator.clipboard.writeText(t); showToast('تم نسخ '+L.length+' رقم'); }catch(e){ showToast('تعذّر النسخ'); } };
 }
 function svExport(){
-  const act=SV.qs.filter(q=>q.is_active), S=svSubmitted();
+  const act=svMQ(), S=svSubmitted();
   const rows=SV.mem.map(m=>{ const r=SV.resp[m.id]||{}, a=r.answers||{}, o={ 'العضو':m.full_name, 'المشروع':m.project, 'رقم المشروع':m.project_id, 'الجوال':m.phone||'', 'البريد':m.email||'', 'الحالة':r.status==='submitted'?'أرسل':r.status==='draft'?'بدأ':'لم يبدأ', 'تاريخ الإرسال':r.submitted_at?String(r.submitted_at).slice(0,16).replace('T',' '):'', 'رقم الشهادة':r.status==='submitted'?r.cert_code:'' };
     act.forEach(q=>{ o[q.label]=svAnsText(q,a[q.qkey]); }); return o; });
   const evs=[]; S.forEach(m=>{ SV.qs.filter(q=>q.qtype==='events').forEach(q=>{ const a=SV.resp[m.id].answers[q.qkey]; (Array.isArray(a)?a:[]).forEach(e=>evs.push({ 'العضو':m.full_name, 'المشروع':m.project, 'رقم المشروع':m.project_id, 'الفعالية':e.event||'', 'أخرى':e.custom?'نعم':'', 'صفة المشاركة':e.role||'', 'النتيجة':e.result||'', 'بدعم الحاضنة':e.supported||'', 'النطاق':e.scope||'', 'السنة':e.year||'' })); }); });
   const wb=XLSX.utils.book_new(); const add=(n,d)=>{ const ws=XLSX.utils.json_to_sheet(d.length?d:[{}]); ws['!views']=[{rightToLeft:true}]; XLSX.utils.book_append_sheet(wb,ws,n); };
-  add('الاستجابات',rows); add('الفعاليات',evs); add('لم يكملوا',rows.filter(r=>r['الحالة']!=='أرسل').map(r=>({ 'العضو':r['العضو'], 'المشروع':r['المشروع'], 'الجوال':r['الجوال'], 'الحالة':r['الحالة'] })));
+  add('الاستجابات',rows); add('الفعاليات',evs); add('بيانات المشاريع',svProjRows()); add('لم يكملوا',rows.filter(r=>r['الحالة']!=='أرسل').map(r=>({ 'العضو':r['العضو'], 'المشروع':r['المشروع'], 'الجوال':r['الجوال'], 'الحالة':r['الحالة'] })));
   XLSX.writeFile(wb,'استبيان_المشاركين_حاضنة_ابتكار_5.xlsx');
 }
 

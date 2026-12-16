@@ -207,6 +207,8 @@ function qHtml(q){
   } else if(q.type==='multi'){
     const cur = Array.isArray(a)?a:[];
     body = (q.options||[]).map(o=>`<label class="sv-opt ${cur.includes(o)?'on':''}"><input type="checkbox" data-k="${k}" data-m="${esc(o)}" ${cur.includes(o)?'checked':''}><span>${esc(o)}</span></label>`).join('');
+  } else if(q.type==='number'){
+    body = `<input class="sv-in" type="number" inputmode="numeric" min="0" step="1" data-k="${k}" data-n="1" value="${a==null?'':esc(String(a))}" style="max-width:220px">`;
   } else if(q.type==='text'){
     body = `<input class="sv-in" data-k="${k}" data-t="1" value="${esc(a||'')}">`;
   } else if(q.type==='long'){
@@ -231,17 +233,22 @@ function stepHtml(){
   const secs = sections(); if(S.sec>=secs.length) S.sec=secs.length-1; const s = secs[S.sec], last = S.sec===secs.length-1;
   const pct = Math.round((S.sec)/secs.length*100);
   return `<div class="sv-step">القسم ${S.sec+1} من ${secs.length}</div><div class="sv-prog"><i style="width:${pct+Math.round(100/secs.length/2)}%"></i></div>
-    <h2 class="sv-sec">${esc(s.name)}</h2>${s.qs.map(qHtml).join('')}<div id="svErr"></div>
-    <div class="sv-nav">${S.sec>0?'<button class="go ghost" id="svBack" type="button">السابق</button>':''}<button class="go" id="svNext" type="button">${last?'إرسال الاستبيان':'التالي'}</button></div>
+    <h2 class="sv-sec">${esc(s.name)}</h2>${projNote(s)}${s.qs.map(qHtml).join('')}<div id="svErr"></div>
+    <div class="sv-nav">${S.sec>0?'<button class="go ghost" id="svBack" type="button">السابق</button>':''}<button class="go" id="svNext" type="button">${last?(S.mode==='project'?'حفظ بيانات المشروع':'إرسال الاستبيان'):'التالي'}</button></div>
     <div class="sv-note">تُحفظ إجاباتكم تلقائيًا ويمكنكم المتابعة لاحقًا من نفس الصفحة.</div>`;
 }
+function projNote(s){
+  if(!s.qs.some(q=>q.scope==='project')) return '';
+  const m=S.R.pmeta; let by=''; if(m&&m.by){ let d=''; try{ d=new Date(m.at).toLocaleDateString('ar-SA',{day:'numeric',month:'long'}); }catch(e){} by=`<div style="margin-top:4px">آخر تحديث بواسطة: <b>${esc(m.by)}</b>${d?' — '+esc(d):''}. يمكنكم مراجعتها وتعديلها.</div>`; }
+  return `<div class="details" style="white-space:normal;background:#F2FCFA;border:1px solid #BFE9DF;border-radius:12px;padding:10px 14px;margin:6px 0 4px;font-size:13px;line-height:1.9">هذه البيانات تخص المشروع كله وتُسجَّل <b>مرة واحدة</b> لجميع أعضاء الفريق. إن عبّأها زميلكم فستجدونها جاهزة. وتُستخدم في التقارير مجمّعة لدعم القرار، ويمكنكم ترك ما لا تعرفونه.${by}</div>`; }
 function paint(keepScroll){ const y=window.scrollY; card().classList.add('wide'); card().innerHTML = headHtml()+stepHtml(); bindStep(); if(keepScroll) window.scrollTo(0,y); }
-const headHtml = ()=>`<div class="hi">مرحبًا</div><div class="name">${esc(S.R.name)}</div><div class="proj"><b>${esc(S.R.project||'')}</b></div>${S.sec===0&&S.R.settings&&S.R.settings.intro?`<div class="details" style="white-space:normal">${esc(S.R.settings.intro)}</div>`:''}`;
+const headHtml = ()=>`<div class="hi">مرحبًا</div><div class="name">${esc(S.R.name)}</div><div class="proj"><b>${esc(S.R.project||'')}</b></div>${S.sec===0&&S.mode!=='project'&&S.R.settings&&S.R.settings.intro?`<div class="details" style="white-space:normal">${esc(S.R.settings.intro)}</div>`:''}`;
 function bindStep(){
   const c = card();
   c.querySelectorAll('button[data-k][data-v]').forEach(b=>b.addEventListener('click',()=>{ const v=b.dataset.v; S.ans[b.dataset.k] = /^\d+$/.test(v)?+v:v; S.dirty=true; paint(true); }));
   c.querySelectorAll('input[type=radio][data-k]').forEach(i=>i.addEventListener('change',()=>{ S.ans[i.dataset.k]=i.dataset.v; S.dirty=true; paint(true); }));
   c.querySelectorAll('input[type=checkbox][data-m]').forEach(i=>i.addEventListener('change',()=>{ const cur=new Set(S.ans[i.dataset.k]||[]); i.checked?cur.add(i.dataset.m):cur.delete(i.dataset.m); S.ans[i.dataset.k]=[...cur]; S.dirty=true; i.closest('.sv-opt').classList.toggle('on',i.checked); }));
+  c.querySelectorAll('[data-n]').forEach(i=>i.addEventListener('input',()=>{ const v=i.value.trim(); if(v===''||isNaN(+v)||+v<0) delete S.ans[i.dataset.k]; else S.ans[i.dataset.k]=Math.round(+v); S.dirty=true; }));
   c.querySelectorAll('[data-t]').forEach(i=>i.addEventListener('input',()=>{ S.ans[i.dataset.k]=i.value; S.dirty=true; }));
   c.querySelectorAll('input[data-evt]').forEach(i=>i.addEventListener('change',()=>{ const k=i.dataset.k, cur=(S.ans[k]||[]).slice(); if(i.checked) cur.push({event:i.dataset.evt}); else { const x=cur.findIndex(e=>!e.custom&&e.event===i.dataset.evt); if(x>-1) cur.splice(x,1); } S.ans[k]=cur; S.dirty=true; paint(true); }));
   c.querySelectorAll('[data-addev]').forEach(b=>b.addEventListener('click',()=>{ const k=b.dataset.addev, cur=(S.ans[k]||[]).slice(); cur.push({custom:true,event:''}); S.ans[k]=cur; S.dirty=true; paint(true); }));
@@ -261,14 +268,32 @@ async function next(){
   const secs=sections(), s=secs[S.sec], miss=sectionMissing(s);
   if(miss) return showErr(miss, miss.type==='events'?'يرجى كتابة اسم الفعالية الأخرى أو حذفها.':'يرجى الإجابة عن السؤال المميّز بعلامة * للمتابعة.');
   if(S.sec<secs.length-1){ S.sec++; save(false); paint(); window.scrollTo(0,0); return; }
+  if(S.mode==='project') return saveProjectOnly();
   await submit();
 }
-function pruned(){ const keys=new Set(visibleQs().map(q=>q.key)), out={}; Object.keys(S.ans).forEach(k=>{ if(keys.has(k)){ let v=S.ans[k]; if(Array.isArray(v)&&S.qs.find(q=>q.key===k&&q.type==='events')) v=v.filter(e=>e.custom?(e.event||'').trim():true); if(!isEmpty(v)) out[k]=v; } }); return out; }
+function prunedAll(){ const keys=new Set(visibleQs().map(q=>q.key)), out={}; Object.keys(S.ans).forEach(k=>{ if(keys.has(k)){ let v=S.ans[k]; if(Array.isArray(v)&&S.qs.find(q=>q.key===k&&q.type==='events')) v=v.filter(e=>e.custom?(e.event||'').trim():true); if(!isEmpty(v)) out[k]=v; } }); return out; }
+const isProj = k => (S.qs.find(q=>q.key===k)||{}).scope==='project';
+function splitAns(){ const all=prunedAll(), mem={}, proj={};
+  Object.keys(all).forEach(k=>{ (isProj(k)?proj:mem)[k]=all[k]; });
+  const base=S.base||{}, diff={};
+  S.qs.filter(q=>q.scope==='project').forEach(q=>{ const nv=proj[q.key], ov=base[q.key];
+    if(JSON.stringify(nv==null?null:nv)!==JSON.stringify(ov==null?null:ov)) diff[q.key]= nv==null?null:nv; });
+  return { mem, proj, diff }; }
 let saving=false;
 async function save(final){
+  if(S&&S.mode==='project') return null;
   if(saving||(!S.dirty&&!final)) return null; saving=true;
-  try{ const { data, error } = await SB.rpc('survey_save',{ p_token:TOKEN, p_answers:pruned(), p_submit:!!final }); if(error) throw error; if(!final&&data&&data.ok) S.dirty=false; return data; }
+  try{ const sp=splitAns(); const { data, error } = await SB.rpc('survey_save',{ p_token:TOKEN, p_answers:sp.mem, p_submit:!!final, p_project:Object.keys(sp.diff).length?sp.diff:null }); if(error) throw error;
+    if(data&&data.ok){ if(!final) S.dirty=false; S.base=Object.assign({},sp.proj); } return data; }
   catch(e){ console.error(e); return null; } finally{ saving=false; }
+}
+async function saveProjectOnly(){
+  const b=document.getElementById('svNext'); b.disabled=true; b.textContent='جارٍ الحفظ…';
+  const sp=splitAns();
+  try{ const { data, error } = await SB.rpc('survey_save_project',{ p_token:TOKEN, p_project:sp.diff }); if(error) throw error;
+    if(!data||!data.ok){ b.disabled=false; b.textContent='حفظ بيانات المشروع'; return showErr({key:''}, data&&data.error==='closed'?'أُغلق الاستبيان.':'تعذّر الحفظ، حاولوا مرة أخرى.'); }
+    S.R.pans=data.pans; S.R.pmeta=data.pmeta; done(S.R); const n=document.getElementById('svSaved'); if(n) n.style.display='block';
+  }catch(e){ console.error(e); b.disabled=false; b.textContent='حفظ بيانات المشروع'; showErr({key:''},'تعذّر الحفظ، تحقق من الاتصال.'); }
 }
 async function submit(){
   const b=document.getElementById('svNext'); b.disabled=true; b.textContent='جارٍ الإرسال…';
@@ -281,18 +306,19 @@ async function submit(){
     if(r.error==='submitted') return load();
     return showErr({key:''},'تعذّر الإرسال، يُرجى المحاولة لاحقًا.');
   }
-  S.R.status='submitted'; S.R.cert=r.cert; done(S.R);
+  S.R.status='submitted'; S.R.cert=r.cert; S.R.pq=S.qs.filter(q=>q.scope==='project'); S.R.pans=splitAns().proj; done(S.R);
 }
 function done(R){
   const c = Object.assign({ verify:location.origin+location.pathname+'?v='+R.cert.code }, { name:R.cert.name, project:R.cert.project, code:R.cert.code, date_text:R.cert.date_text, title:R.cert.title, body:R.cert.body, signers:R.cert.signers });
   msg(`<div class="status ok" style="margin:0 0 14px">✓ ${esc((R.settings&&R.settings.thanks)||'شكرًا لكم، تم استلام إجاباتكم.')}</div><div class="name">${esc(R.name)}</div><div class="proj">${esc(R.project||'')}</div>
-    <div class="cprev" id="cp"></div><button class="go" id="dl">تحميل شهادة المشاركة (PDF)</button><button class="go ghost" id="oth">ليس أنا</button>`);
+    <div class="status ok" id="svSaved" style="display:none;margin:10px 0">✓ تم حفظ بيانات المشروع</div><div class="cprev" id="cp"></div><button class="go" id="dl">تحميل شهادة المشاركة (PDF)</button>${(R.pq&&R.pq.length)?'<button class="go ghost" id="editProj">تحديث بيانات المشروع / المنشأة</button>':''}<button class="go ghost" id="oth">ليس أنا</button>`);
   const wrap=document.getElementById('cp'), w=wrap.clientWidth, k=w/1123;
   wrap.style.height=(794*k)+'px'; wrap.innerHTML=`<div style="transform:scale(${k});transform-origin:top left;width:1123px;height:794px">${certHtml(c)}</div>`;
   document.getElementById('dl').addEventListener('click', async e=>{ const b=e.target; b.disabled=true; b.textContent='جارٍ الإنشاء…';
     try{ const blob=await certPdfBlob(c); const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='شهادة_مشاركة_'+R.cert.code+'.pdf'; document.body.appendChild(a); a.click(); a.remove(); }catch(err){ console.error(err); alert('تعذّر إنشاء الملف، حاولوا مرة أخرى'); }
     b.disabled=false; b.textContent='تحميل شهادة المشاركة (PDF)'; });
   document.getElementById('oth').addEventListener('click',other);
+  const ep=document.getElementById('editProj'); if(ep) ep.addEventListener('click',()=>{ S={ R, qs:R.pq, ans:Object.assign({},R.pans), base:Object.assign({},R.pans), sec:0, dirty:false, mode:'project' }; paint(); window.scrollTo(0,0); });
 }
 async function load(){
   msg('<div class="hi">جارٍ التحميل…</div>');
@@ -301,7 +327,7 @@ async function load(){
   if(R.status==='submitted') return done(R);
   if(!R.open) return msg(`<div class="name">${esc(R.name)}</div><div class="status" style="background:var(--gold-l);color:#00604F;margin-top:10px">الاستبيان غير متاح حاليًا. سيُعلن فريق البرنامج عن فتحه، ويمكنكم العودة إلى هذه الصفحة حينها.</div><button class="go ghost" id="oth" style="margin-top:12px">ليس أنا</button>`), document.getElementById('oth').addEventListener('click',other);
   document.getElementById('title').textContent = (R.settings&&R.settings.title) || 'استبيان المشاركين';
-  S = { R, qs:R.questions||[], ans:R.answers||{}, sec:0, dirty:false };
+  S = { R, qs:R.questions||[], ans:Object.assign({}, R.pans||{}, R.answers||{}), base:Object.assign({}, R.pans||{}), sec:0, dirty:false };
   if(!S.qs.length) return msg('<div class="status">لا توجد أسئلة في الاستبيان حاليًا.</div>');
   paint();
   setInterval(()=>save(false),20000); document.addEventListener('visibilitychange',()=>{ if(document.hidden) save(false); });
