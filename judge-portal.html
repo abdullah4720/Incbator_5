@@ -381,6 +381,7 @@ input:focus{outline:none;border-color:var(--teal-600);box-shadow:0 0 0 3px rgba(
           <div class="jd-topbar-who" id="jdWhoText"></div>
           <div class="jd-round-badge" id="jdRoundBadge" style="display:none"><span id="jdRoundBadgeIcon"></span> <span id="jdRoundBadgeText"></span></div>
         </div>
+        <button class="btn btn-ghost" id="jdSurveyBtn" style="width:auto;padding:9px 18px;background:rgba(0,191,156,.18);color:#fff;border-color:rgba(0,191,156,.6)">استبيان المحكّمين</button>
         <button class="btn btn-ghost" id="jdLogoutBtn" style="width:auto;padding:9px 18px;background:rgba(255,255,255,.08);color:#fff;border-color:rgba(255,255,255,.25)">خروج</button>
       </div>
     </div>
@@ -545,6 +546,7 @@ function setBtnLoading(btn, loading, label){
 
 let currentEmail = '';
 let currentPhone = '';
+let JUDGE_PWD = '';   // يُحفظ في ذاكرة الصفحة فقط لتمريره لاستبيان المحكّمين
 let CURRENT_JUDGE_ID = null;
 let CURRENT_JUDGE_NAME = '';
 
@@ -614,7 +616,7 @@ async function handleLogin(){
     setBtnLoading(els.loginBtn, false, 'دخول');
     if(error){ showErr(els.errBox3, 'حدث خطأ تقني: ' + error.message); return; }
     if(!judgeId){ showErr(els.errBox3, 'كلمة المرور غير صحيحة.'); return; }
-    CURRENT_JUDGE_ID = judgeId;
+    CURRENT_JUDGE_ID = judgeId; JUDGE_PWD = pwd;
     await completeLogin();
   } catch(e){
     setBtnLoading(els.loginBtn, false, 'دخول');
@@ -626,7 +628,7 @@ async function completeLogin(){
   if(!CURRENT_JUDGE_ID){
     // مسار إنشاء كلمة المرور لا يُرجع معرّف المحكّم مباشرة — نجلبه بعد التحقق
     const { data: judgeId } = await sb.rpc('verify_judge_login', { p_email: currentEmail, p_phone: currentPhone, p_password: els.newPassword.value });
-    CURRENT_JUDGE_ID = judgeId;
+    CURRENT_JUDGE_ID = judgeId; JUDGE_PWD = els.newPassword.value;
   }
   const { data: judgeRow } = await sb.from('judges_public').select('full_name').eq('id', CURRENT_JUDGE_ID).maybeSingle();
   CURRENT_JUDGE_NAME = judgeRow ? judgeRow.full_name : '';
@@ -638,6 +640,10 @@ async function completeLogin(){
 }
 
 els.continueBtn.addEventListener('click', handleContinue);
+document.getElementById('jdSurveyBtn').addEventListener('click', ()=>{
+  try{ if(JUDGE_PWD) sessionStorage.setItem('ib5_judge_cred', JSON.stringify({ email: currentEmail, phone: currentPhone, password: JUDGE_PWD })); else sessionStorage.removeItem('ib5_judge_cred'); }catch(e){}
+  location.href = 'feedback.html?a=judge';
+});
 els.setupBtn.addEventListener('click', handleSetup);
 els.loginBtn.addEventListener('click', handleLogin);
 els.backBtn1.addEventListener('click', ()=>{ clearErr(els.errBox1); showStep('identity'); });
@@ -672,7 +678,7 @@ async function enterDashboard(){
   document.getElementById('jdWhoText').textContent = CURRENT_JUDGE_NAME ? `مرحبًا، ${CURRENT_JUDGE_NAME}` : '';
   injectStaticIcons();
   document.getElementById('jdLogoutBtn').addEventListener('click', ()=>{
-    sessionStorage.removeItem('ib5_judge_session');
+    sessionStorage.removeItem('ib5_judge_session'); sessionStorage.removeItem('ib5_judge_cred'); JUDGE_PWD = '';
     window.location.reload();
   });
   document.getElementById('jdBackBtn').addEventListener('click', showListView);

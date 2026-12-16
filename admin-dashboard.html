@@ -455,6 +455,7 @@ label.flabel{display:block;font-size:12.5px;font-weight:600;color:var(--ink-900)
   <div class="view" id="view-platformreport"></div>
   <div class="view" id="view-companies"></div>
   <div class="view" id="view-survey"></div>
+  <div class="view" id="view-surveyaud"></div>
   <div class="view" id="view-settings"></div>
 </div>
 </div>
@@ -862,6 +863,7 @@ const TABS = [
   {id:"datacenter", l:"مركز البيانات", adminOnly:true},
   {id:"guide", l:"دليل الشركاء", adminOnly:true},
   {id:"survey", l:"الاستبيان والشهادة", adminOnly:true},
+  {id:"surveyaud", l:"استبيانات المرشدين والمحكّمين والشركاء", adminOnly:true},
   {id:"settings", l:"إعدادات النموذج", adminOnly:true},
 ];
 function visibleTabs(){
@@ -874,7 +876,7 @@ const TAB_GROUPS = [
   { primary: true, tabs: ['dashboard','datacenter','review','judging'] },
   { id:'verify', label:'التحقق والفرز', tabs: ['shortlist','duplicates','qualifying','candidates','nonqualifying'] },
   { id:'reports', label:'التقارير', tabs: ['report','platformreport','companies','analytics','finalists'] },
-  { id:'admin', label:'الإدارة', tabs: ['builder','eligibility','users','announcements','guide','survey','settings'] },
+  { id:'admin', label:'الإدارة', tabs: ['builder','eligibility','users','announcements','guide','survey','surveyaud','settings'] },
 ];
 
 function renderTabs(){
@@ -10014,7 +10016,7 @@ async function svLoad(){
   ]);
   const pm={}; projects.forEach(p=>pm[p.project_id]=p.project_name); const fm={}; forms.forEach(f=>fm[f.id]=f);
   SV.mem = members.filter(m=>eligSet.has(m.form_id) && fm[m.form_id]).map(m=>Object.assign({}, m, { project_id:fm[m.form_id].project_id, project:pm[fm[m.form_id].project_id]||fm[m.form_id].project_id }));
-  SV.st = st.data || { id:1, is_open:false }; SV.qs = qs.data||[]; SV.resp = {}; resp.forEach(r=>SV.resp[r.member_id]=r); SV.pa = {}; (pa||[]).forEach(x=>SV.pa[x.form_id]=x);
+  SV.st = st.data || { id:1, is_open:false }; SV.qs = (qs.data||[]).filter(q=>(q.audience||'participant')==='participant'); SV.resp = {}; resp.forEach(r=>SV.resp[r.member_id]=r); SV.pa = {}; (pa||[]).forEach(x=>SV.pa[x.form_id]=x);
 }
 const svMQ = ()=>SV.qs.filter(q=>q.is_active&&q.scope!=='project'), svPQ = ()=>SV.qs.filter(q=>q.is_active&&q.scope==='project');
 const svFmtEv = e => [e.event, e.role, e.result, e.supported?('دعم الحاضنة: '+e.supported):'', e.scope, e.year].filter(Boolean).join(' — ');
@@ -10076,9 +10078,10 @@ function svQuestions(box){
   const mv=async(id,d)=>{ const a=SV.qs.slice(); const i=a.findIndex(q=>q.id==id), j=i+d; if(j<0||j>=a.length) return; [a[i],a[j]]=[a[j],a[i]]; const ups=a.map((q,k)=>({ id:q.id, qkey:q.qkey, label:q.label, qtype:q.qtype, order_index:k+1 })); const { error } = await sb.from('survey_questions').upsert(ups); if(error) return showToast(error.message); a.forEach((q,k)=>q.order_index=k+1); SV.qs=a; renderSurveyTab(); };
   box.querySelectorAll('[data-up]').forEach(b=>b.onclick=()=>mv(b.dataset.up,-1)); box.querySelectorAll('[data-dn]').forEach(b=>b.onclick=()=>mv(b.dataset.dn,1));
 }
-function svQForm(q){
-  const n=!q; q=q||{ section:(SV.qs[SV.qs.length-1]||{}).section||'', qtype:'scale5', options:[], required:false, is_active:true };
-  const secs=[...new Set(SV.qs.map(x=>x.section))], cands=SV.qs.filter(x=>x.id!==q.id && ['yesno','single'].includes(x.qtype));
+function svQForm(q,ctx){
+  const QL=ctx?ctx.list():SV.qs;
+  const n=!q; q=q||{ section:(QL[QL.length-1]||{}).section||'', qtype:'scale5', options:[], required:false, is_active:true };
+  const secs=[...new Set(QL.map(x=>x.section))], cands=QL.filter(x=>x.id!==q.id && ['yesno','single'].includes(x.qtype));
   const c=q.condition||{};
   const ov=guideModal(n?'سؤال جديد':'تعديل السؤال',`
    <div class="field-inline"><label class="flabel">نص السؤال</label><input type="text" id="sqL" value="${escHtml(q.label||'')}"></div>
@@ -10098,12 +10101,13 @@ function svQForm(q){
      if(ck&&!cv.length){ showToast('اكتب قيمة شرط الظهور'); return false; }
      const row={ label, hint:g('sqH').value.trim()||null, section:g('sqS').value.trim()||'عام', qtype:t, scope:g('sqSc').value, options:needOpt?opts:[], required:g('sqR').checked, condition:ck?{key:ck,in:cv}:null };
      let res;
-     if(n){ row.qkey='q_'+Math.random().toString(36).slice(2,9); row.order_index=(Math.max(0,...SV.qs.map(x=>x.order_index||0)))+1; row.is_active=true; res=await sb.from('survey_questions').insert(row).select().single(); }
+     if(n){ row.qkey='q_'+Math.random().toString(36).slice(2,9); row.order_index=(Math.max(0,...(ctx?SA.qs:SV.qs).map(x=>x.order_index||0)))+1; if(ctx) row.audience=ctx.aud; row.is_active=true; res=await sb.from('survey_questions').insert(row).select().single(); }
      else res=await sb.from('survey_questions').update(row).eq('id',q.id).select().single();
      if(res.error){ showToast('تعذّر الحفظ: '+res.error.message); return false; }
-     if(n) SV.qs.push(res.data); else Object.assign(q,res.data); showToast('تم الحفظ'); renderSurveyTab(); });
+     if(n) (ctx?ctx.push:x=>SV.qs.push(x))(res.data); else Object.assign(q,res.data); showToast('تم الحفظ'); (ctx?ctx.rerender:renderSurveyTab)(); });
   const sync=()=>{ const t=ov.querySelector('#sqT').value; ov.querySelector('#sqOw').style.display=['single','multi','events'].includes(t)?'':'none'; ov.querySelector('#sqOl').textContent=t==='events'?'قائمة الفعاليات (فعالية في كل سطر) — يستطيع المشارك إضافة «أخرى» بنفسه':'الخيارات (خيار في كل سطر)'; };
   ov.querySelector('#sqT').onchange=sync; sync();
+  if(ctx){ const sc=ov.querySelector('#sqSc'); sc.value='member'; sc.closest('.field-inline').style.display='none'; }
 }
 
 function svProjList(){ const m={}; SV.mem.forEach(x=>{ if(!m[x.form_id]) m[x.form_id]={ form_id:x.form_id, project_id:x.project_id, project:x.project, n:0 }; m[x.form_id].n++; }); return Object.values(m).sort((a,b)=>String(a.project_id).localeCompare(String(b.project_id),'ar',{numeric:true})); }
@@ -10179,6 +10183,147 @@ function svExport(){
   const wb=XLSX.utils.book_new(); const add=(n,d)=>{ const ws=XLSX.utils.json_to_sheet(d.length?d:[{}]); ws['!views']=[{rightToLeft:true}]; XLSX.utils.book_append_sheet(wb,ws,n); };
   add('الاستجابات',rows); add('الفعاليات',evs); add('بيانات المشاريع',svProjRows()); add('لم يكملوا',rows.filter(r=>r['الحالة']!=='أرسل').map(r=>({ 'العضو':r['العضو'], 'المشروع':r['المشروع'], 'الجوال':r['الجوال'], 'الحالة':r['الحالة'] })));
   XLSX.writeFile(wb,'استبيان_المشاركين_حاضنة_ابتكار_5.xlsx');
+}
+
+/* ================= استبيانات المرشدين والمحكّمين والشركاء ================= */
+let SV_CTX = null;
+const SA = { aud:'mentor', tab:'results', st:{}, qs:[], resp:[], mentors:[], judges:[], loaded:false, q:'' };
+const SA_AUD = { mentor:'المرشدون', judge:'المحكّمون', partner:'الشركاء' };
+const saUrl = (aud,tok)=> new URL('feedback.html', location.href).href.split('?')[0]+'?a='+aud+(tok?'&t='+tok:'');
+async function saLoad(){
+  const [st, qs, resp, mn, jg] = await Promise.all([
+    sb.from('survey_aud_settings').select('*'),
+    sb.from('survey_questions').select('*').in('audience',['mentor','judge','partner']).order('order_index').order('id'),
+    fetchAllRows('survey_aud_responses','id, audience, ref_id, full_name, org, job_title, answers, submitted_at, cert_code','id'),
+    fetchAllRows('survey_mentors','id, token, full_name, org, phone, email, is_active, created_at','created_at'),
+    sb.from('judges').select('id, full_name, email, phone, is_active, job_title'),
+  ]);
+  if(st.error) throw st.error; if(qs.error) throw qs.error;
+  SA.st={}; (st.data||[]).forEach(x=>SA.st[x.audience]=x); SA.qs=qs.data||[]; SA.resp=resp; SA.mentors=mn; SA.judges=(jg&&jg.data)||[]; SA.loaded=true;
+}
+const saQs = ()=>SA.qs.filter(q=>q.audience===SA.aud), saAQs = ()=>saQs().filter(q=>q.is_active), saResp = ()=>SA.resp.filter(r=>r.audience===SA.aud);
+async function renderSurveyAudTab(force){
+  const el=document.getElementById('view-surveyaud');
+  if(!SA.loaded||force){ el.innerHTML='<div class="card">جارٍ التحميل…</div>'; try{ await saLoad(); }catch(e){ el.innerHTML=`<div class="card"><b>تعذّر التحميل.</b><br>${escHtml(e.message||'')}<br><small>تأكد من تشغيل ملف add-survey-audiences.sql في Supabase.</small></div>`; SA.loaded=false; return; } }
+  const a=SA.aud, st=SA.st[a]||{}, R=saResp();
+  const exp = a==='mentor'?SA.mentors.filter(m=>m.is_active).length : a==='judge'?SA.judges.filter(j=>j.is_active).length : null;
+  const kp=(n,l,c)=>`<div style="background:#F2FCFA;border:1px solid #E3E8EE;border-radius:10px;padding:10px 14px;min-width:130px"><div style="font-size:24px;font-weight:800;color:${c||'#14144F'}">${n}</div><div style="font-size:12px;color:#5B6B7B">${l}</div></div>`;
+  const tb=(id,l)=>`<button class="btn ${SA.tab===id?'btn-primary':'btn-ghost'}" data-sat="${id}">${l}</button>`;
+  const link = a==='judge'?new URL('judge-portal.html', location.href).href.split('?')[0] : saUrl(a);
+  el.innerHTML=`<div class="card">
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">${Object.entries(SA_AUD).map(([k,v])=>`<button class="btn ${a===k?'btn-primary':'btn-ghost'}" data-saa="${k}">${v}</button>`).join('')}</div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">${kp(R.length,'أجابوا','#0A8F74')}${exp!=null?kp(exp,a==='mentor'?'مرشدون في القائمة':'محكّمون فعّالون'):''}${exp?kp(Math.round(R.length/exp*100)+'%','نسبة الاستجابة'):''}</div>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:14px;padding:12px;border:1px solid #E3E8EE;border-radius:10px">
+      <label style="display:flex;align-items:center;gap:8px;font-weight:700"><input type="checkbox" id="saOpen" ${st.is_open?'checked':''}> الاستبيان مفتوح</label>
+      ${a==='mentor'?'<span style="font-size:12.5px;color:#5B6B7B;flex:1">لكل مرشد رابط شخصي من تبويب «المرشدون»</span>':`<input type="text" id="saLink" readonly value="${escHtml(link)}" style="flex:1;min-width:220px;direction:ltr" onclick="this.select()"><button class="btn btn-ghost" id="saCopy">نسخ الرابط</button>`}
+    </div>
+    <div style="font-size:12.5px;color:#5B6B7B;margin-top:8px">${a==='judge'?'يظهر للمحكّم زر «استبيان المحكّمين» في لوحته داخل البوابة، ويتحقق النظام من هويته ببيانات دخوله.':a==='partner'?'رابط عام: يكتب الممثل اسمه وجهته. وتحصل الجهة على شهادة شكر بعد الإرسال.':'تُصدَر شهادة شكر وتقدير للمرشد فور الإرسال.'}</div>
+    <div style="display:flex;gap:6px;margin-top:14px;flex-wrap:wrap">${tb('results','النتائج')}${tb('resp','الإجابات')}${tb('qs','الأسئلة')}${tb('settings','النص والشهادة')}${a==='mentor'?tb('mentors','المرشدون ('+SA.mentors.length+')'):''}${a!=='partner'?tb('pending','لم يجيبوا'):''}<span style="flex:1"></span><button class="btn btn-ghost" id="saXls">تصدير Excel</button><button class="btn btn-ghost" id="saRef">تحديث</button></div></div><div id="saBody"></div>`;
+  const $=s=>el.querySelector(s);
+  $('#saOpen').onchange=async e=>{ const { error } = await sb.from('survey_aud_settings').update({ is_open:e.target.checked }).eq('audience',a); if(error){ showToast('تعذّر الحفظ: '+error.message); e.target.checked=!e.target.checked; return; } st.is_open=e.target.checked; showToast(e.target.checked?'تم فتح الاستبيان':'تم إغلاق الاستبيان'); };
+  const cp=$('#saCopy'); if(cp) cp.onclick=()=>{ try{ navigator.clipboard.writeText(link); showToast('تم نسخ الرابط'); }catch(e){ $('#saLink').select(); document.execCommand('copy'); showToast('تم نسخ الرابط'); } };
+  $('#saRef').onclick=()=>renderSurveyAudTab(true); $('#saXls').onclick=saExport;
+  el.querySelectorAll('[data-saa]').forEach(b=>b.onclick=()=>{ SA.aud=b.dataset.saa; SA.tab='results'; renderSurveyAudTab(); });
+  el.querySelectorAll('[data-sat]').forEach(b=>b.onclick=()=>{ SA.tab=b.dataset.sat; renderSurveyAudTab(); });
+  ({ results:saResults, resp:saRespTab, qs:saQuestions, settings:saSettings, mentors:saMentors, pending:saPending })[SA.tab]($('#saBody'));
+}
+function saSettings(box){
+  const s=SA.st[SA.aud]||{}, sg=(s.cert_signers&&s.cert_signers.length?s.cert_signers:[{},{},{}]).concat([{},{},{}]).slice(0,3);
+  box.innerHTML=`<div class="card"><h3 style="margin:0 0 10px">نص الاستبيان</h3>
+   <div class="field-inline"><label class="flabel">عنوان الاستبيان</label><input type="text" id="asT" value="${escHtml(s.title||'')}"></div>
+   <div class="field-inline"><label class="flabel">المقدمة</label><textarea id="asI" rows="3">${escHtml(s.intro||'')}</textarea></div>
+   <div class="field-inline"><label class="flabel">رسالة الشكر بعد الإرسال</label><input type="text" id="asK" value="${escHtml(s.thanks||'')}"></div>
+   <h3 style="margin:18px 0 10px">شهادة الشكر والتقدير</h3>
+   <div class="field-inline"><label class="flabel">عنوان الشهادة</label><input type="text" id="asCT" value="${escHtml(s.cert_title||'')}"></div>
+   <div class="field-inline"><label class="flabel">نص الشهادة — استخدم {الاسم}${SA.aud!=='judge'?' و{الجهة}':''} و{التاريخ}</label><textarea id="asCB" rows="5">${escHtml(s.cert_body||'')}</textarea></div>
+   ${sg.map((x,i)=>`<div style="display:flex;gap:8px;margin-bottom:6px"><input type="text" id="asSn${i}" placeholder="اسم الموقّع ${i+1}" value="${escHtml(x.name||'')}" style="flex:1"><input type="text" id="asSt${i}" placeholder="المسمّى" value="${escHtml(x.title||'')}" style="flex:1"></div>`).join('')}
+   <div style="margin-top:12px"><button class="btn btn-primary" id="asSave">حفظ</button></div></div>`;
+  box.querySelector('#asSave').onclick=async()=>{ const g=id=>box.querySelector('#'+id).value.trim();
+    const row={ title:g('asT')||null, intro:g('asI')||null, thanks:g('asK')||null, cert_title:g('asCT')||null, cert_body:g('asCB')||null, cert_signers:[0,1,2].map(i=>({name:g('asSn'+i),title:g('asSt'+i)})).filter(x=>x.name||x.title) };
+    const { error } = await sb.from('survey_aud_settings').update(row).eq('audience',SA.aud); if(error) return showToast('تعذّر الحفظ: '+error.message); Object.assign(SA.st[SA.aud],row); showToast('تم الحفظ'); };
+}
+function saQuestions(box){
+  const L=saQs(), bySec=[]; L.forEach(q=>{ let s=bySec.find(x=>x.n===q.section); if(!s){ s={n:q.section,a:[]}; bySec.push(s); } s.a.push(q); });
+  box.innerHTML=`<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><h3 style="margin:0">أسئلة استبيان ${SA_AUD[SA.aud]} (${L.length})</h3><button class="btn btn-primary" id="aqAdd">＋ سؤال جديد</button></div>
+   ${bySec.map(s=>`<div style="margin:14px 0 6px;font-weight:800;color:#14144F">${escHtml(s.n)}</div>`+s.a.map(q=>{ const used=saResp().filter(r=>r.answers&&r.answers[q.qkey]!=null).length;
+     return `<div style="display:flex;gap:8px;align-items:center;padding:9px 10px;border:1px solid #E3E8EE;border-radius:10px;margin-bottom:6px;background:${q.is_active?'#fff':'#F6F7F9'};opacity:${q.is_active?1:.65}">
+      <span style="display:flex;flex-direction:column;gap:2px"><button class="btn btn-ghost" style="padding:0 7px;line-height:1.1" data-up="${q.id}">▲</button><button class="btn btn-ghost" style="padding:0 7px;line-height:1.1" data-dn="${q.id}">▼</button></span>
+      <div style="flex:1;min-width:0"><div style="font-weight:700">${escHtml(q.label)}${q.required?' <span style="color:#B3261E">*</span>':''}</div><div style="font-size:12px;color:#5B6B7B">${SV_TYPES[q.qtype]||q.qtype}${q.condition&&q.condition.key?' · شرطي':''}${used?` · ${used} إجابة`:''}${q.is_active?'':' · مخفي'}</div></div>
+      <button class="btn btn-ghost" data-ed="${q.id}">تعديل</button><button class="btn btn-ghost" data-tg="${q.id}">${q.is_active?'إخفاء':'إظهار'}</button><button class="btn btn-ghost" style="color:#B3261E" data-del="${q.id}">حذف</button></div>`; }).join('')).join('')}</div>`;
+  const find=id=>SA.qs.find(q=>q.id==id), rr=()=>renderSurveyAudTab();
+  const ctx={ aud:SA.aud, list:()=>SA.qs.filter(q=>q.audience===SA.aud), push:x=>SA.qs.push(x), rerender:rr };
+  box.querySelector('#aqAdd').onclick=()=>svQForm(null,ctx);
+  box.querySelectorAll('[data-ed]').forEach(b=>b.onclick=()=>svQForm(find(b.dataset.ed),ctx));
+  box.querySelectorAll('[data-tg]').forEach(b=>b.onclick=async()=>{ const q=find(b.dataset.tg); const { error } = await sb.from('survey_questions').update({ is_active:!q.is_active }).eq('id',q.id); if(error) return showToast(error.message); q.is_active=!q.is_active; rr(); });
+  box.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{ const q=find(b.dataset.del); if(!confirm('حذف السؤال «'+q.label+'»؟ (يمكنك «إخفاء» السؤال بدل الحذف)')) return; const { error } = await sb.from('survey_questions').delete().eq('id',q.id); if(error) return showToast(error.message); SA.qs=SA.qs.filter(x=>x.id!==q.id); rr(); });
+  const mv=async(id,d)=>{ const a=saQs(), i=a.findIndex(q=>q.id==id), j=i+d; if(j<0||j>=a.length) return; const x=a[i], y=a[j]; const ox=x.order_index, oy=y.order_index;
+    const { error } = await sb.from('survey_questions').upsert([{ id:x.id, qkey:x.qkey, label:x.label, qtype:x.qtype, audience:x.audience, order_index:oy===ox?oy+(d>0?1:-1):oy },{ id:y.id, qkey:y.qkey, label:y.label, qtype:y.qtype, audience:y.audience, order_index:ox }]); if(error) return showToast(error.message);
+    x.order_index=oy===ox?oy+(d>0?1:-1):oy; y.order_index=ox; SA.qs.sort((p,q)=>(p.order_index-q.order_index)||(p.id-q.id)); rr(); };
+  box.querySelectorAll('[data-up]').forEach(b=>b.onclick=()=>mv(b.dataset.up,-1)); box.querySelectorAll('[data-dn]').forEach(b=>b.onclick=()=>mv(b.dataset.dn,1));
+}
+function saResults(box){
+  const R=saResp(), Q=saAQs();
+  if(!R.length){ box.innerHTML='<div class="card">لا توجد إجابات بعد.</div>'; return; }
+  const bar=(l,n,tot,col)=>`<div style="display:flex;align-items:center;gap:8px;margin:3px 0;font-size:13px"><div style="width:42%;min-width:110px">${escHtml(l)}</div><div style="flex:1;background:#EEF1F5;border-radius:6px;height:14px"><div style="width:${tot?n/tot*100:0}%;height:100%;border-radius:6px;background:${col||'#00BF9C'}"></div></div><div style="width:70px;text-align:left;direction:ltr">${n} (${tot?Math.round(n/tot*100):0}%)</div></div>`;
+  const nq=Q.find(q=>q.qtype==='scale10'); let top='';
+  const kp=(n,l,c)=>`<div style="background:#F2FCFA;border:1px solid #E3E8EE;border-radius:10px;padding:10px 14px"><div style="font-size:26px;font-weight:800;color:${c||'#14144F'}">${n}</div><div style="font-size:12px;color:#5B6B7B">${l}</div></div>`;
+  if(nq){ const v=R.map(r=>r.answers[nq.qkey]).filter(x=>typeof x==='number'), p=v.filter(x=>x>=9).length, d=v.filter(x=>x<=6).length; if(v.length) top+=kp(Math.round((p-d)/v.length*100),'مؤشر التوصية NPS'); }
+  const sc=Q.filter(q=>q.qtype==='scale5').map(q=>{ const v=R.map(r=>r.answers[q.qkey]).filter(x=>typeof x==='number'); return v.length?v.reduce((a,b)=>a+b,0)/v.length:null; }).filter(x=>x!=null);
+  if(sc.length) top=kp((sc.reduce((a,b)=>a+b,0)/sc.length).toFixed(2)+' / 5','متوسط التقييم','#0A8F74')+top;
+  let h=`<div class="card"><div style="display:flex;gap:10px;flex-wrap:wrap">${top}${kp(R.length,'عدد الإجابات')}</div></div>`;
+  const secs=[]; Q.forEach(q=>{ let s=secs.find(x=>x.n===q.section); if(!s){ s={n:q.section,a:[]}; secs.push(s); } s.a.push(q); });
+  secs.forEach(s=>{ h+=`<div class="card"><h3 style="margin:0 0 8px">${escHtml(s.n)}</h3>`+s.a.map(q=>{
+    const vals=R.map(r=>r.answers[q.qkey]).filter(x=>x!=null&&x!==''&&!(Array.isArray(x)&&!x.length)), n=vals.length; let body='';
+    if(q.qtype==='scale5'||q.qtype==='scale10'){ const lo=q.qtype==='scale5'?1:0, hi=q.qtype==='scale5'?5:10, a=vals.reduce((x,y)=>x+y,0)/(n||1); body=`<div style="font-weight:800;color:#14144F;margin-bottom:4px">المتوسط ${n?a.toFixed(2):'—'}</div>`+Array.from({length:hi-lo+1},(_,i)=>lo+i).map(k=>bar(String(k),vals.filter(v=>v===k).length,n,'#1D1D63')).join(''); }
+    else if(q.qtype==='number'){ const sum=vals.reduce((x,y)=>x+(+y||0),0); body=n?`<div style="font-weight:800;color:#14144F">المجموع ${sum} · المتوسط ${(sum/n).toFixed(1)}</div>`:'<small>لا إجابات.</small>'; }
+    else if(['single','yesno','multi'].includes(q.qtype)){ const c={}; vals.forEach(v=>(Array.isArray(v)?v:[v]).forEach(x=>c[x]=(c[x]||0)+1)); body=Object.entries(c).sort((a,b)=>b[1]-a[1]).map(([k,v])=>bar(k,v,n)).join('')||'<small>لا إجابات.</small>'; }
+    else body=n?`<details><summary style="cursor:pointer;color:#1D1D63">عرض ${n} إجابة</summary>${R.filter(r=>r.answers[q.qkey]).map(r=>`<div style="padding:6px 0;border-top:1px solid #EEF1F5;font-size:13px">${escHtml(String(svAnsText(q,r.answers[q.qkey])))} <small style="color:#8A97A6">— ${escHtml(r.full_name)}${r.org?' ('+escHtml(r.org)+')':''}</small></div>`).join('')}</details>`:'<small>لا إجابات.</small>';
+    return `<div style="padding:12px 0;border-top:1px solid #EEF1F5"><div style="font-weight:700;margin-bottom:6px">${escHtml(q.label)} <small style="color:#8A97A6;font-weight:400">(${n} إجابة)</small></div>${body}</div>`; }).join('')+'</div>'; });
+  box.innerHTML=h;
+}
+function saRespTab(box){
+  const R=saResp(), q=SA.q.trim().toLowerCase(), L=R.filter(r=>!q||((r.full_name||'')+' '+(r.org||'')).toLowerCase().includes(q));
+  box.innerHTML=`<div class="card"><input type="text" id="arQ" placeholder="بحث بالاسم أو الجهة" value="${escHtml(SA.q)}" style="width:100%;margin-bottom:10px"><div style="max-height:520px;overflow:auto"><table class="data-table" style="width:100%;font-size:13px"><thead><tr><th>الاسم</th><th>الجهة</th><th>التاريخ</th><th>رقم الشهادة</th></tr></thead><tbody>${L.map(r=>`<tr><td>${escHtml(r.full_name)}</td><td>${escHtml(r.org||r.job_title||'')}</td><td>${escHtml(String(r.submitted_at).slice(0,16).replace('T',' '))}</td><td dir="ltr">${escHtml(r.cert_code)}</td></tr>`).join('')||'<tr><td colspan="4">لا توجد إجابات.</td></tr>'}</tbody></table></div></div>`;
+  const i=box.querySelector('#arQ'); i.oninput=e=>{ SA.q=e.target.value; clearTimeout(SA._t); SA._t=setTimeout(()=>{ saRespTab(box); const n=box.querySelector('#arQ'); n.focus(); n.setSelectionRange(n.value.length,n.value.length); },250); };
+}
+function saPendingList(){
+  const done=new Set(saResp().map(r=>r.ref_id));
+  if(SA.aud==='mentor') return SA.mentors.filter(m=>m.is_active&&!done.has(m.id)).map(m=>({ name:m.full_name, org:m.org||'', phone:m.phone||'', link:saUrl('mentor',m.token) }));
+  if(SA.aud==='judge') return SA.judges.filter(j=>j.is_active&&!done.has(j.id)).map(j=>({ name:j.full_name, org:j.job_title||'', phone:j.phone||'', link:'' }));
+  return [];
+}
+function saPending(box){
+  const P=saPendingList();
+  box.innerHTML=`<div class="card"><div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap"><b style="flex:1">لم يجيبوا بعد (${P.length})</b><button class="btn btn-ghost" id="apCopy">نسخ الأرقام</button>${SA.aud==='mentor'?'<button class="btn btn-ghost" id="apLinks">نسخ الأسماء مع الروابط</button>':''}</div><div style="max-height:520px;overflow:auto"><table class="data-table" style="width:100%;font-size:13px"><thead><tr><th>الاسم</th><th>${SA.aud==='mentor'?'الجهة':'المسمّى'}</th><th>الجوال</th></tr></thead><tbody>${P.map(p=>`<tr><td>${escHtml(p.name)}</td><td>${escHtml(p.org)}</td><td dir="ltr">${escHtml(p.phone)}</td></tr>`).join('')||'<tr><td colspan="3">الجميع أجاب 🎉</td></tr>'}</tbody></table></div></div>`;
+  const cp=t=>{ try{ navigator.clipboard.writeText(t); showToast('تم النسخ'); }catch(e){ showToast('تعذّر النسخ'); } };
+  box.querySelector('#apCopy').onclick=()=>cp(P.map(p=>p.phone).filter(Boolean).join('\n'));
+  const l=box.querySelector('#apLinks'); if(l) l.onclick=()=>cp(P.map(p=>p.name+'\t'+p.phone+'\t'+p.link).join('\n'));
+}
+function saMentors(box){
+  const done=new Set(saResp().map(r=>r.ref_id));
+  box.innerHTML=`<div class="card"><div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap"><b style="flex:1">قائمة المرشدين</b><button class="btn btn-primary" id="mnAdd">＋ مرشد</button><button class="btn btn-ghost" id="mnBulk">لصق من Excel</button><button class="btn btn-ghost" id="mnLinks">نسخ الكل مع الروابط</button></div>
+   <div style="max-height:560px;overflow:auto"><table class="data-table" style="width:100%;font-size:13px"><thead><tr><th>الاسم</th><th>الجهة</th><th>الجوال</th><th>البريد</th><th>الحالة</th><th></th></tr></thead><tbody>${SA.mentors.map(m=>`<tr style="opacity:${m.is_active?1:.5}"><td>${escHtml(m.full_name)}</td><td>${escHtml(m.org||'')}</td><td dir="ltr">${escHtml(m.phone||'')}</td><td dir="ltr">${escHtml(m.email||'')}</td><td>${done.has(m.id)?'✓ أجاب':'—'}</td><td style="white-space:nowrap"><button class="btn btn-ghost" data-mc="${m.id}">نسخ الرابط</button> <button class="btn btn-ghost" data-me="${m.id}">تعديل</button> <button class="btn btn-ghost" style="color:#B3261E" data-md="${m.id}">حذف</button></td></tr>`).join('')||'<tr><td colspan="6">لا يوجد مرشدون بعد. أضفهم أو الصقهم من Excel.</td></tr>'}</tbody></table></div></div>`;
+  const find=id=>SA.mentors.find(m=>m.id===id), rr=()=>renderSurveyAudTab();
+  const form=m=>{ m=m||{}; const ov=guideModal(m.id?'تعديل مرشد':'إضافة مرشد',`<div class="field-inline"><label class="flabel">الاسم</label><input type="text" id="mfN" value="${escHtml(m.full_name||'')}"></div><div class="field-inline"><label class="flabel">الجهة</label><input type="text" id="mfO" value="${escHtml(m.org||'')}"></div><div class="field-inline"><label class="flabel">الجوال</label><input type="text" id="mfP" value="${escHtml(m.phone||'')}"></div><div class="field-inline"><label class="flabel">البريد</label><input type="text" id="mfE" value="${escHtml(m.email||'')}"></div><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="mfA" ${m.is_active!==false?'checked':''}> فعّال</label>`,
+    async()=>{ const g=id=>ov.querySelector('#'+id).value.trim(); if(!g('mfN')){ showToast('اكتب الاسم'); return false; }
+      const row={ full_name:g('mfN'), org:g('mfO')||null, phone:g('mfP')||null, email:g('mfE')||null, is_active:ov.querySelector('#mfA').checked };
+      const res=m.id?await sb.from('survey_mentors').update(row).eq('id',m.id).select().single():await sb.from('survey_mentors').insert(row).select().single();
+      if(res.error){ showToast('تعذّر الحفظ: '+res.error.message); return false; } if(m.id) Object.assign(m,res.data); else SA.mentors.push(res.data); showToast('تم الحفظ'); rr(); }); };
+  box.querySelector('#mnAdd').onclick=()=>form(null);
+  box.querySelector('#mnBulk').onclick=()=>{ const ov=guideModal('لصق مرشدين من Excel',`<div style="font-size:13px;color:#5B6B7B;margin-bottom:8px">الصق صفًا لكل مرشد بالترتيب: <b>الاسم، الجهة، الجوال، البريد</b> (يفصل بينها Tab عند النسخ من Excel، أو فاصلة).</div><textarea id="mbT" rows="10" style="width:100%"></textarea>`,
+    async()=>{ const rows=ov.querySelector('#mbT').value.split('\n').map(l=>l.split(/\t|,|،/).map(x=>x.trim())).filter(r=>r[0]).map(r=>({ full_name:r[0], org:r[1]||null, phone:r[2]||null, email:r[3]||null }));
+      if(!rows.length){ showToast('لا توجد صفوف'); return false; } const { data, error } = await sb.from('survey_mentors').insert(rows).select(); if(error){ showToast('تعذّر الحفظ: '+error.message); return false; } SA.mentors.push(...data); showToast('أُضيف '+data.length+' مرشد'); rr(); }); };
+  box.querySelector('#mnLinks').onclick=()=>{ try{ navigator.clipboard.writeText(SA.mentors.filter(m=>m.is_active).map(m=>m.full_name+'\t'+(m.phone||'')+'\t'+saUrl('mentor',m.token)).join('\n')); showToast('تم نسخ الأسماء مع الروابط'); }catch(e){ showToast('تعذّر النسخ'); } };
+  box.querySelectorAll('[data-mc]').forEach(b=>b.onclick=()=>{ try{ navigator.clipboard.writeText(saUrl('mentor',find(b.dataset.mc).token)); showToast('تم نسخ الرابط'); }catch(e){ showToast('تعذّر النسخ'); } });
+  box.querySelectorAll('[data-me]').forEach(b=>b.onclick=()=>form(find(b.dataset.me)));
+  box.querySelectorAll('[data-md]').forEach(b=>b.onclick=async()=>{ const m=find(b.dataset.md); if(!confirm('حذف «'+m.full_name+'» من القائمة؟ سيتوقف رابطه عن العمل (إجاباته السابقة تبقى).')) return; const { error } = await sb.from('survey_mentors').delete().eq('id',m.id); if(error) return showToast(error.message); SA.mentors=SA.mentors.filter(x=>x.id!==m.id); rr(); });
+}
+function saExport(){
+  const Q=saQs().filter(q=>q.is_active), R=saResp();
+  const rows=R.map(r=>{ const o={ 'الاسم':r.full_name, 'الجهة / المسمّى':r.org||r.job_title||'', 'تاريخ الإرسال':String(r.submitted_at).slice(0,16).replace('T',' '), 'رقم الشهادة':r.cert_code }; Q.forEach(q=>{ o[q.label]=svAnsText(q,(r.answers||{})[q.qkey]); }); return o; });
+  const wb=XLSX.utils.book_new(); const add=(n,d)=>{ const ws=XLSX.utils.json_to_sheet(d.length?d:[{}]); ws['!views']=[{rightToLeft:true}]; XLSX.utils.book_append_sheet(wb,ws,n); };
+  add('الإجابات',rows); if(SA.aud!=='partner') add('لم يجيبوا',saPendingList().map(p=>({ 'الاسم':p.name, 'الجهة / المسمّى':p.org, 'الجوال':p.phone })));
+  XLSX.writeFile(wb,'استبيان_'+SA_AUD[SA.aud]+'_حاضنة_ابتكار_5.xlsx');
 }
 
 async function renderCompaniesTab(){
@@ -10268,6 +10413,7 @@ function renderAll(){
   if(activeTab==='platformreport') renderPlatformReportTab();
   if(activeTab==='companies') renderCompaniesTab();
   if(activeTab==='survey') renderSurveyTab();
+  if(activeTab==='surveyaud') renderSurveyAudTab();
   if(activeTab==='review') renderReview();
   if(activeTab==='judging') renderJudgingTab();
   if(activeTab==='builder') renderBuilder();
