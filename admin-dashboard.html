@@ -9715,7 +9715,7 @@ async function collectPlatformReport(){
     const avg=k=>{ const q=SV.qs.find(x=>x.qkey===k); if(!q) return null; const v=S.map(m=>SV.resp[m.id].answers[k]).filter(x=>typeof x==='number'); return v.length?v.reduce((x,y)=>x+y,0)/v.length:null; };
     const nq=M.find(q=>q.qtype==='scale10'); let nps=null;
     if(nq){ const v=S.map(m=>SV.resp[m.id].answers[nq.qkey]).filter(x=>typeof x==='number'); if(v.length) nps=Math.round((v.filter(x=>x>=9).length-v.filter(x=>x<=6).length)/v.length*100); }
-    const rated=M.filter(q=>q.qtype==='scale5'&&!['b_before','b_after'].includes(q.qkey)).map(q=>[q.label.replace(/^قيّم:\s*/,''),avg(q.qkey)]).filter(x=>x[1]!=null);
+    const rated=M.filter(q=>q.qtype==='scale5'&&!['b_before','b_after'].includes(q.qkey)).map(q=>[q.label.replace(/^(قيّم:\s*|ما تقييمك (لل|ل|لـ))/,'').replace(/؟$/,''),avg(q.qkey)]).filter(x=>x[1]!=null);
     const sum=k=>D.reduce((t,p)=>t+(+A(p)[k]||0),0), has=k=>PQ.some(q=>q.qkey===k);
     const ev={}; S.forEach(m=>{ M.filter(q=>q.qtype==='events').forEach(q=>{ const a=SV.resp[m.id].answers[q.qkey]; (Array.isArray(a)?a:[]).forEach(e=>{ const k=(e.event||'').trim(); if(!k) return; (ev[k]=ev[k]||new Set()).add(m.project_id); }); }); });
     const fundBands={}; D.forEach(p=>{ const f=A(p).p_fund; if(f) fundBands[f]=(fundBands[f]||0)+1; });
