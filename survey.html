@@ -142,11 +142,15 @@ function certHtml(c){
 
 /* ===== شهادة رسمية بهوية حاضنة ابتكار (المشاركون والمرشدون والمحكّمون والشركاء) — على نسق شهادات هاكثون السيرة ===== */
 function thxTopStrip(){
-  let g=''; for(let x=-20;x<1160;x+=92){ g+=`<line x1="${x}" y1="36" x2="${x+46}" y2="0" stroke="#14144F" stroke-opacity=".55" stroke-width="1"/><line x1="${x+14}" y1="36" x2="${x+60}" y2="0" stroke="#14144F" stroke-opacity=".3" stroke-width="1"/><path d="M${x+66} 0 Q${x+86} 18 ${x+68} 36" fill="none" stroke="#00BF9C" stroke-width="1.3"/><path d="M${x+74} 0 Q${x+94} 18 ${x+76} 36" fill="none" stroke="#63D654" stroke-width="1"/>`; }
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="1123" height="36" viewBox="0 0 1123 36">${g}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1123" height="10" viewBox="0 0 1123 10"><rect width="281" height="10" fill="#00BFA5"/><rect x="281" width="281" height="10" fill="#7AD03A"/><rect x="562" width="281" height="10" fill="#F7B731"/><rect x="843" width="280" height="10" fill="#9B05B9"/></svg>`;
+}
+function thxPulse(){   // خطوط النبض: عنصر هوية الحاضنة المميز
+  const H=[[18,28,'#9B05B9'],[30,16,'#63D654'],[8,38,'#9B05B9'],[28,18,'#FCC242'],[22,24,'#00BF9C'],[34,12,'#9B05B9'],[14,32,'#63D654'],[26,20,'#FCC242'],[4,42,'#9B05B9'],[32,14,'#00BF9C'],[16,30,'#FCC242'],[24,22,'#63D654']];
+  let g=''; for(let x=6,i=0;x<1123+360;x+=30,i++){ const h=H[i%12]; g+=`<rect x="${x}" y="${h[0]}" width="3" height="${h[1]}" fill="${h[2]}"/>`; }
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1123" height="46" viewBox="0 0 1123 46">${g}</svg>`;
 }
 function thxBand(){
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="1123" height="120" viewBox="0 0 1123 120"><defs><linearGradient id="g" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#0B5E52"/><stop offset=".55" stop-color="#00BF9C"/><stop offset="1" stop-color="#63D654"/></linearGradient></defs><rect width="1123" height="120" fill="#14144F"/><path d="M0 0 L318 0 Q334 64 372 120 L0 120 Z" fill="url(#g)"/><path d="M0 46 Q170 26 322 4 Q330 8 322 10 Q190 56 70 120 L0 120 Z" fill="#14144F"/></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1123" height="120" viewBox="0 0 1123 120"><defs><linearGradient id="g" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#14144F"/><stop offset=".7" stop-color="#1D1D63"/><stop offset="1" stop-color="#262070"/></linearGradient></defs><rect width="1123" height="120" fill="url(#g)"/><rect y="0" width="1123" height="3" fill="#00BF9C"/></svg>`;
 }
 function thxFit(root){
   const box=root.querySelector('.thx-body'), inner=root.querySelector('.thx-inner'); if(!box||!inner) return;
@@ -163,9 +167,9 @@ function thanksHtml(c){
   const sg=(c.signers||[]).filter(x=>x&&(x.name||x.title)).slice(0,3);
   const sign=sg.length?sg.map(x=>`<div style="text-align:center"><b style="display:block;color:#fff;font-size:1.25em;font-weight:700">${certEsc(x.name||'')}</b><span>${certEsc(x.title||'')}</span></div>`).join(''):`<div style="text-align:center"><b style="display:block;color:#fff;font-size:1.25em;font-weight:700">اللجنة المنظمة لحاضنة ابتكار</b></div>`;
   return `<div style="width:1123px;height:794px;box-sizing:border-box;background:#fff;position:relative;overflow:hidden;font-family:'IBM Plex Sans Arabic','Cairo',Tahoma,sans-serif;direction:rtl;color:#14144F">
-    <img src="${svg(thxTopStrip())}" style="position:absolute;top:0;left:0;width:1123px;height:36px">
+    <img src="${svg(thxTopStrip())}" style="position:absolute;top:0;left:0;width:1123px;height:10px">
     <div style="position:absolute;top:58px;left:60px;right:60px;display:flex;justify-content:space-between;align-items:center"><img src="${SHOW_LOGO_INC}" style="height:62px;width:auto;object-fit:contain"><img src="${SHOW_LOGO_QU}" style="height:62px;width:auto;object-fit:contain"></div>
-    <div class="thx-body" style="position:absolute;top:140px;bottom:136px;left:90px;right:90px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center"><div class="thx-inner" style="width:100%;font-size:16px">
+    <div class="thx-body" style="position:absolute;top:140px;bottom:176px;left:90px;right:90px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center"><div class="thx-inner" style="width:100%;font-size:16px">
       <div style="font-size:2.7em;font-weight:700;color:#14144F;line-height:1.2">حاضنة ابتكار</div>
       <div style="font-size:.78em;letter-spacing:3px;color:#00846E;font-weight:600;margin-top:2px;direction:ltr">INNOVATION INCUBATOR &nbsp;·&nbsp; 5th EDITION</div>
       <div style="width:70px;height:3px;background:linear-gradient(90deg,#00BF9C,#63D654);margin:12px auto 10px;border-radius:2px"></div>
@@ -175,6 +179,7 @@ function thanksHtml(c){
       <div style="width:250px;height:4px;background:linear-gradient(90deg,#00846E,#00BF9C,#63D654);margin:0 auto 12px;border-radius:2px"></div>
       ${rest}
     </div></div>
+    <img src="${svg(thxPulse())}" style="position:absolute;bottom:120px;left:0;width:1123px;height:46px">
     <img src="${svg(thxBand())}" style="position:absolute;bottom:0;left:0;width:1123px;height:120px">
     <div style="position:absolute;bottom:22px;left:70px;right:70px;display:flex;justify-content:space-between;align-items:flex-end;color:#E3E7EB;font-size:14.5px;line-height:1.7">
       <div style="display:flex;flex-direction:column;align-items:center;gap:4px"><div>مع خالص الشكر والتقدير،</div><div style="display:flex;gap:46px">${sign}</div></div>
