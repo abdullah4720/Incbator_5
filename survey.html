@@ -117,6 +117,7 @@ function certEscX(s){ return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&a
 const CERT_DEF = { title:'شهادة مشاركة', body:'تشهد حاضنة ابتكار في نسختها الخامسة بأن\n{الاسم}\nقد شارك في الحفل الختامي ضمن فريق مشروع «{المشروع}»، وذلك يوم {التاريخ}، تقديرًا لجهوده ومشاركته الفاعلة في البرنامج.' };
 function certEsc(s){ return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 function certHtml(c){
+  if(c.thanks) return thanksHtml(c);
   const title = (c.title||'').trim() || CERT_DEF.title, body = (c.body||'').trim() || CERT_DEF.body;
   const rep = t=>t.replace(/\{الاسم\}/g,c.name||'').replace(/\{المشروع\}/g,c.project||'').replace(/\{التاريخ\}/g,c.date_text||'');
   const paras = body.split('\n').map(l=>l.trim()).filter(Boolean).map(l=> l==='{الاسم}'
@@ -136,6 +137,53 @@ function certHtml(c){
       ${signers}
     </div>
     <div style="position:absolute;bottom:42px;left:0;right:0;text-align:center;font-size:12.5px;color:#777;direction:ltr">${certEsc(c.code||'')}${c.verify?' &nbsp;•&nbsp; '+certEsc(c.verify):''}</div>
+  </div>`;
+}
+
+/* ===== شهادة التقدير بالتصميم المميز لحاضنة ابتكار (المشاركون والمرشدون والمحكّمون والشركاء) ===== */
+const THX_ROLE = { participant:'تقديرًا لمشاركتكم في الحاضنة', mentor:'تقديرًا لجهود المرشد', judge:'تقديرًا لجهود المحكّم', partner:'تقديرًا لشريك النجاح' };
+function thxCorner(w, rings, flipX, flipY){
+  const cx = flipX? w : 0, cy = flipY? w : 0;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${w}" viewBox="0 0 ${w} ${w}">`+rings.map(([r,col,op])=>`<circle cx="${cx}" cy="${cy}" r="${r}" fill="${col}" fill-opacity="${op}"/>`).join('')+`</svg>`;
+}
+function thxSeal(){
+  const cx=70, cy=70, pts=[]; for(let i=0;i<48;i++){ const a=i*Math.PI/24, r=(i%2?60:68); pts.push((cx+r*Math.cos(a)).toFixed(1)+','+(cy+r*Math.sin(a)).toFixed(1)); }
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="140" height="140" viewBox="0 0 140 140"><polygon points="${pts.join(' ')}" fill="#FCC242"/><circle cx="70" cy="70" r="55" fill="#14144F"/><circle cx="70" cy="70" r="49" fill="none" stroke="#00BF9C" stroke-width="2.5"/><circle cx="70" cy="70" r="44" fill="none" stroke="#63D654" stroke-width="1" stroke-dasharray="2 4"/></svg>`;
+}
+function thanksHtml(c){
+  const title=(c.title||'').trim()||'شهادة شكر وتقدير', body=(c.body||'').trim();
+  const rep=t=>t.replace(/\{الاسم\}/g,c.name||'').replace(/\{المشروع\}/g,c.project||'').replace(/\{التاريخ\}/g,c.date_text||'').replace(/\{الجهة\}/g,c.org||'');
+  const lines=body.split('\n').map(l=>l.trim()).filter(Boolean);
+  const paras=lines.map(l=> l==='{الاسم}'
+    ? `<div style="font-size:52px;font-weight:900;color:#00846E;line-height:1.35;margin:4px 0 0">${certEsc(c.name)}</div><div style="width:340px;height:3px;margin:6px auto 10px;background:linear-gradient(90deg,#00BF9C,#63D654,#FCC242,#9B05B9)"></div>`
+    : `<div style="font-size:21px;line-height:1.95;color:#2B2B45">${certEsc(rep(l))}</div>`).join('');
+  const svg=x=>'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(x);
+  const tl=svg(thxCorner(300,[[300,'#00BF9C',.10],[240,'#63D654',.16],[180,'#FCC242',.22],[120,'#9B05B9',.16],[62,'#14144F',1]],false,false));
+  const br=svg(thxCorner(300,[[300,'#9B05B9',.08],[240,'#FCC242',.16],[180,'#63D654',.18],[120,'#00BF9C',.20],[62,'#14144F',1]],true,true));
+  const tr=svg(thxCorner(150,[[150,'#FCC242',.16],[100,'#00BF9C',.18],[50,'#63D654',.55]],true,false));
+  const bl=svg(thxCorner(150,[[150,'#63D654',.14],[100,'#9B05B9',.14],[50,'#FCC242',.6]],false,true));
+  const seal=svg(thxSeal());
+  const sg=(c.signers||[]).filter(x=>x&&(x.name||x.title)).slice(0,2);
+  const sgBox=x=>x?`<div style="width:250px;text-align:center"><div style="height:40px"></div><div style="border-top:2px solid #14144F;padding-top:6px"><div style="font-size:18px;font-weight:800;color:#14144F">${certEsc(x.name||'')}</div><div style="font-size:14px;color:#5B6B7B;margin-top:2px">${certEsc(x.title||'')}</div></div></div>`:`<div style="width:250px"></div>`;
+  const role=THX_ROLE[c.audience]||'';
+  return `<div style="width:1123px;height:794px;box-sizing:border-box;background:linear-gradient(180deg,#F2FCFA 0,#FFFFFF 38%);position:relative;font-family:'Cairo','IBM Plex Sans Arabic',Tahoma,sans-serif;direction:rtl;overflow:hidden">
+    <img src="${tl}" style="position:absolute;top:0;left:0;width:300px;height:300px">
+    <img src="${br}" style="position:absolute;bottom:0;right:0;width:300px;height:300px">
+    <img src="${tr}" style="position:absolute;top:0;right:0;width:150px;height:150px">
+    <img src="${bl}" style="position:absolute;bottom:0;left:0;width:150px;height:150px">
+    <div style="position:absolute;inset:22px;border:3px solid #14144F;border-radius:6px"></div>
+    <div style="position:absolute;inset:32px;border:1px solid #00BF9C;border-radius:3px"></div>
+    <div style="position:absolute;top:0;left:0;right:0;height:10px;background:linear-gradient(90deg,#00BFA5 0 25%,#7AD03A 25% 50%,#F7B731 50% 75%,#9B05B9 75%)"></div>
+    <div style="position:absolute;inset:44px 78px 52px;display:flex;flex-direction:column;align-items:center;text-align:center">
+      <div style="width:100%;display:flex;justify-content:space-between;align-items:center;height:74px"><img src="${SHOW_LOGO_INC}" style="height:66px;object-fit:contain"><img src="${SHOW_LOGO_QU}" style="height:66px;object-fit:contain"></div>
+      <div style="font-size:15px;font-weight:700;color:#00846E;letter-spacing:.5px;margin-top:2px">حاضنة ابتكار — النسخة الخامسة</div>
+      <div style="font-size:62px;font-weight:900;color:#14144F;line-height:1.25;margin-top:2px">${certEsc(title)}</div>
+      <div style="display:flex;align-items:center;gap:10px;margin:2px 0 10px"><span style="width:90px;height:2px;background:#14144F"></span><span style="width:11px;height:11px;background:#00BF9C;transform:rotate(45deg)"></span><span style="width:11px;height:11px;background:#63D654;transform:rotate(45deg)"></span><span style="width:11px;height:11px;background:#FCC242;transform:rotate(45deg)"></span><span style="width:11px;height:11px;background:#9B05B9;transform:rotate(45deg)"></span><span style="width:90px;height:2px;background:#14144F"></span></div>
+      ${role?`<div style="padding:5px 26px;border-radius:99px;background:linear-gradient(90deg,#00BF9C,#4FCB7A);color:#fff;font-size:17px;font-weight:800;margin-bottom:6px">${certEsc(role)}</div>`:''}
+      <div style="flex:1;display:flex;flex-direction:column;justify-content:center;max-width:820px">${paras}</div>
+      <div style="width:100%;display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:8px">${sgBox(sg[0])}<div style="position:relative;width:140px;height:140px;margin-bottom:-6px"><img src="${seal}" style="width:140px;height:140px"><div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#fff;line-height:1.15"><div style="font-size:15px;font-weight:800">حاضنة</div><div style="font-size:26px;font-weight:900;color:#FCC242">ابتكار ٥</div><div style="font-size:11px;opacity:.85;margin-top:2px">٢٠٢٦</div></div></div>${sgBox(sg[1])}</div>
+    </div>
+    <div style="position:absolute;bottom:38px;left:0;right:0;text-align:center;font-size:11.5px;color:#7A8594;direction:ltr">${certEsc(c.code||'')}${c.verify?' &nbsp;•&nbsp; '+certEsc(c.verify):''}</div>
   </div>`;
 }
 function certLoadScript(src){ return new Promise((res,rej)=>{ if(document.querySelector('script[data-src="'+src+'"]')) return res(); const s=document.createElement('script'); s.src=src; s.dataset.src=src; s.onload=res; s.onerror=()=>rej(new Error('تعذّر تحميل '+src)); document.head.appendChild(s); }); }
@@ -309,7 +357,7 @@ async function submit(){
   S.R.status='submitted'; S.R.cert=r.cert; S.R.pq=S.qs.filter(q=>q.scope==='project'); S.R.pans=splitAns().proj; done(S.R);
 }
 function done(R){
-  const c = Object.assign({ verify:location.origin+location.pathname+'?v='+R.cert.code }, { name:R.cert.name, project:R.cert.project, code:R.cert.code, date_text:R.cert.date_text, title:R.cert.title, body:R.cert.body, signers:R.cert.signers });
+  const c = Object.assign({ thanks:true, audience:'participant', verify:location.origin+location.pathname+'?v='+R.cert.code }, { name:R.cert.name, project:R.cert.project, code:R.cert.code, date_text:R.cert.date_text, title:R.cert.title, body:R.cert.body, signers:R.cert.signers });
   msg(`<div class="status ok" style="margin:0 0 14px">✓ ${esc((R.settings&&R.settings.thanks)||'شكرًا لكم، تم استلام إجاباتكم.')}</div><div class="name">${esc(R.name)}</div><div class="proj">${esc(R.project||'')}</div>
     <div class="status ok" id="svSaved" style="display:none;margin:10px 0">✓ تم حفظ بيانات المشروع</div><div class="cprev" id="cp"></div><button class="go" id="dl">تحميل شهادة المشاركة (PDF)</button>${(R.pq&&R.pq.length)?'<button class="go ghost" id="editProj">تحديث بيانات المشروع / المنشأة</button>':''}<button class="go ghost" id="oth">ليس أنا</button>`);
   const wrap=document.getElementById('cp'), w=wrap.clientWidth, k=w/1123;
