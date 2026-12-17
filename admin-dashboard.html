@@ -10195,30 +10195,32 @@ async function saLoad(){
     sb.from('survey_aud_settings').select('*'),
     sb.from('survey_questions').select('*').in('audience',['mentor','judge','partner']).order('order_index').order('id'),
     fetchAllRows('survey_aud_responses','id, audience, ref_id, full_name, org, job_title, answers, submitted_at, cert_code','id'),
-    fetchAllRows('survey_mentors','id, token, full_name, org, phone, email, is_active, created_at','created_at'),
+    fetchAllRows('survey_mentors','id, token, full_name, org, phone, email, is_active, created_at, aud, job_title','created_at'),
     sb.from('judges').select('id, full_name, email, phone, is_active, job_title'),
   ]);
   if(st.error) throw st.error; if(qs.error) throw qs.error;
   SA.st={}; (st.data||[]).forEach(x=>SA.st[x.audience]=x); SA.qs=qs.data||[]; SA.resp=resp; SA.mentors=mn; SA.judges=(jg&&jg.data)||[]; SA.loaded=true;
 }
+const saPeople = ()=>SA.mentors.filter(m=>(m.aud||'mentor')===SA.aud);
+const SA_PN = { mentor:'المرشدون', partner:'الشركاء' };
 const saQs = ()=>SA.qs.filter(q=>q.audience===SA.aud), saAQs = ()=>saQs().filter(q=>q.is_active), saResp = ()=>SA.resp.filter(r=>r.audience===SA.aud);
 async function renderSurveyAudTab(force){
   const el=document.getElementById('view-surveyaud');
   if(!SA.loaded||force){ el.innerHTML='<div class="card">جارٍ التحميل…</div>'; try{ await saLoad(); }catch(e){ el.innerHTML=`<div class="card"><b>تعذّر التحميل.</b><br>${escHtml(e.message||'')}<br><small>تأكد من تشغيل ملف add-survey-audiences.sql في Supabase.</small></div>`; SA.loaded=false; return; } }
   const a=SA.aud, st=SA.st[a]||{}, R=saResp();
-  const exp = a==='mentor'?SA.mentors.filter(m=>m.is_active).length : a==='judge'?SA.judges.filter(j=>j.is_active).length : null;
+  const exp = a==='judge'?SA.judges.filter(j=>j.is_active).length : saPeople().filter(m=>m.is_active).length;
   const kp=(n,l,c)=>`<div style="background:#F2FCFA;border:1px solid #E3E8EE;border-radius:10px;padding:10px 14px;min-width:130px"><div style="font-size:24px;font-weight:800;color:${c||'#14144F'}">${n}</div><div style="font-size:12px;color:#5B6B7B">${l}</div></div>`;
   const tb=(id,l)=>`<button class="btn ${SA.tab===id?'btn-primary':'btn-ghost'}" data-sat="${id}">${l}</button>`;
   const link = a==='judge'?new URL('judge-portal.html', location.href).href.split('?')[0] : saUrl(a);
   el.innerHTML=`<div class="card">
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">${Object.entries(SA_AUD).map(([k,v])=>`<button class="btn ${a===k?'btn-primary':'btn-ghost'}" data-saa="${k}">${v}</button>`).join('')}</div>
-    <div style="display:flex;gap:10px;flex-wrap:wrap">${kp(R.length,'أجابوا','#0A8F74')}${exp!=null?kp(exp,a==='mentor'?'مرشدون في القائمة':'محكّمون فعّالون'):''}${exp?kp(Math.round(R.length/exp*100)+'%','نسبة الاستجابة'):''}</div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">${kp(R.length,'أجابوا','#0A8F74')}${kp(exp,a==='mentor'?'مرشدون في القائمة':a==='partner'?'شركاء في القائمة':'محكّمون فعّالون')}${exp?kp(Math.round(R.length/exp*100)+'%','نسبة الاستجابة'):''}</div>
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:14px;padding:12px;border:1px solid #E3E8EE;border-radius:10px">
       <label style="display:flex;align-items:center;gap:8px;font-weight:700"><input type="checkbox" id="saOpen" ${st.is_open?'checked':''}> الاستبيان مفتوح</label>
-      ${a==='mentor'?'<span style="font-size:12.5px;color:#5B6B7B;flex:1">لكل مرشد رابط شخصي من تبويب «المرشدون»</span>':`<input type="text" id="saLink" readonly value="${escHtml(link)}" style="flex:1;min-width:220px;direction:ltr" onclick="this.select()"><button class="btn btn-ghost" id="saCopy">نسخ الرابط</button>`}
+      <input type="text" id="saLink" readonly value="${escHtml(link)}" style="flex:1;min-width:220px;direction:ltr" onclick="this.select()"><button class="btn btn-ghost" id="saCopy">نسخ الرابط</button>
     </div>
-    <div style="font-size:12.5px;color:#5B6B7B;margin-top:8px">${a==='judge'?'يظهر للمحكّم زر «استبيان المحكّمين» في لوحته داخل البوابة، ويتحقق النظام من هويته ببيانات دخوله.':a==='partner'?'رابط عام: يكتب الممثل اسمه وجهته. وتحصل الجهة على شهادة شكر بعد الإرسال.':'تُصدَر شهادة شكر وتقدير للمرشد فور الإرسال.'}</div>
-    <div style="display:flex;gap:6px;margin-top:14px;flex-wrap:wrap">${tb('results','النتائج')}${tb('resp','الإجابات')}${tb('qs','الأسئلة')}${tb('settings','النص والشهادة')}${a==='mentor'?tb('mentors','المرشدون ('+SA.mentors.length+')'):''}${a!=='partner'?tb('pending','لم يجيبوا'):''}<span style="flex:1"></span><button class="btn btn-ghost" id="saXls">تصدير Excel</button><button class="btn btn-ghost" id="saRef">تحديث</button></div></div><div id="saBody"></div>`;
+    <div style="font-size:12.5px;color:#5B6B7B;margin-top:8px">${a==='judge'?'يظهر للمحكّم زر «استبيان المحكّمين» في لوحته داخل البوابة، ويتحقق النظام من هويته ببيانات دخوله.':a==='partner'?'رابط عام واحد للجميع: يدخل الممثل بجواله وبريده المسجّلين في تبويب «الشركاء». وتُصدَر له شهادة شكر بعد الإرسال (مرة واحدة لكل ممثل).':'رابط عام واحد للجميع: يدخل المرشد بجواله وبريده المسجّلين في تبويب «المرشدون». وتُصدَر له شهادة شكر فور الإرسال (مرة واحدة).'}</div>
+    <div style="display:flex;gap:6px;margin-top:14px;flex-wrap:wrap">${tb('results','النتائج')}${tb('resp','الإجابات')}${tb('qs','الأسئلة')}${tb('settings','النص والشهادة')}${a!=='judge'?tb('mentors',SA_PN[a]+' ('+saPeople().length+')'):''}${tb('pending','لم يجيبوا')}<span style="flex:1"></span><button class="btn btn-ghost" id="saXls">تصدير Excel</button><button class="btn btn-ghost" id="saRef">تحديث</button></div></div><div id="saBody"></div>`;
   const $=s=>el.querySelector(s);
   $('#saOpen').onchange=async e=>{ const { error } = await sb.from('survey_aud_settings').update({ is_open:e.target.checked }).eq('audience',a); if(error){ showToast('تعذّر الحفظ: '+error.message); e.target.checked=!e.target.checked; return; } st.is_open=e.target.checked; showToast(e.target.checked?'تم فتح الاستبيان':'تم إغلاق الاستبيان'); };
   const cp=$('#saCopy'); if(cp) cp.onclick=()=>{ try{ navigator.clipboard.writeText(link); showToast('تم نسخ الرابط'); }catch(e){ $('#saLink').select(); document.execCommand('copy'); showToast('تم نسخ الرابط'); } };
@@ -10288,41 +10290,41 @@ function saRespTab(box){
 }
 function saPendingList(){
   const done=new Set(saResp().map(r=>r.ref_id));
-  if(SA.aud==='mentor') return SA.mentors.filter(m=>m.is_active&&!done.has(m.id)).map(m=>({ name:m.full_name, org:m.org||'', phone:m.phone||'', link:saUrl('mentor',m.token) }));
-  if(SA.aud==='judge') return SA.judges.filter(j=>j.is_active&&!done.has(j.id)).map(j=>({ name:j.full_name, org:j.job_title||'', phone:j.phone||'', link:'' }));
-  return [];
+  if(SA.aud==='judge') return SA.judges.filter(j=>j.is_active&&!done.has(j.id)).map(j=>({ name:j.full_name, org:j.job_title||'', phone:j.phone||'' }));
+  return saPeople().filter(m=>m.is_active&&!done.has(m.id)).map(m=>({ name:m.full_name, org:m.org||'', phone:m.phone||'' }));
 }
 function saPending(box){
   const P=saPendingList();
-  box.innerHTML=`<div class="card"><div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap"><b style="flex:1">لم يجيبوا بعد (${P.length})</b><button class="btn btn-ghost" id="apCopy">نسخ الأرقام</button>${SA.aud==='mentor'?'<button class="btn btn-ghost" id="apLinks">نسخ الأسماء مع الروابط</button>':''}</div><div style="max-height:520px;overflow:auto"><table class="data-table" style="width:100%;font-size:13px"><thead><tr><th>الاسم</th><th>${SA.aud==='mentor'?'الجهة':'المسمّى'}</th><th>الجوال</th></tr></thead><tbody>${P.map(p=>`<tr><td>${escHtml(p.name)}</td><td>${escHtml(p.org)}</td><td dir="ltr">${escHtml(p.phone)}</td></tr>`).join('')||'<tr><td colspan="3">الجميع أجاب 🎉</td></tr>'}</tbody></table></div></div>`;
+  box.innerHTML=`<div class="card"><div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap"><b style="flex:1">لم يجيبوا بعد (${P.length})</b><button class="btn btn-ghost" id="apCopy">نسخ الأرقام</button></div><div style="max-height:520px;overflow:auto"><table class="data-table" style="width:100%;font-size:13px"><thead><tr><th>الاسم</th><th>${SA.aud==='judge'?'المسمّى':'الجهة'}</th><th>الجوال</th></tr></thead><tbody>${P.map(p=>`<tr><td>${escHtml(p.name)}</td><td>${escHtml(p.org)}</td><td dir="ltr">${escHtml(p.phone)}</td></tr>`).join('')||'<tr><td colspan="3">الجميع أجاب 🎉</td></tr>'}</tbody></table></div></div>`;
   const cp=t=>{ try{ navigator.clipboard.writeText(t); showToast('تم النسخ'); }catch(e){ showToast('تعذّر النسخ'); } };
   box.querySelector('#apCopy').onclick=()=>cp(P.map(p=>p.phone).filter(Boolean).join('\n'));
-  const l=box.querySelector('#apLinks'); if(l) l.onclick=()=>cp(P.map(p=>p.name+'\t'+p.phone+'\t'+p.link).join('\n'));
 }
 function saMentors(box){
-  const done=new Set(saResp().map(r=>r.ref_id));
-  box.innerHTML=`<div class="card"><div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap"><b style="flex:1">قائمة المرشدين</b><button class="btn btn-primary" id="mnAdd">＋ مرشد</button><button class="btn btn-ghost" id="mnBulk">لصق من Excel</button><button class="btn btn-ghost" id="mnLinks">نسخ الكل مع الروابط</button></div>
-   <div style="max-height:560px;overflow:auto"><table class="data-table" style="width:100%;font-size:13px"><thead><tr><th>الاسم</th><th>الجهة</th><th>الجوال</th><th>البريد</th><th>الحالة</th><th></th></tr></thead><tbody>${SA.mentors.map(m=>`<tr style="opacity:${m.is_active?1:.5}"><td>${escHtml(m.full_name)}</td><td>${escHtml(m.org||'')}</td><td dir="ltr">${escHtml(m.phone||'')}</td><td dir="ltr">${escHtml(m.email||'')}</td><td>${done.has(m.id)?'✓ أجاب':'—'}</td><td style="white-space:nowrap"><button class="btn btn-ghost" data-mc="${m.id}">نسخ الرابط</button> <button class="btn btn-ghost" data-me="${m.id}">تعديل</button> <button class="btn btn-ghost" style="color:#B3261E" data-md="${m.id}">حذف</button></td></tr>`).join('')||'<tr><td colspan="6">لا يوجد مرشدون بعد. أضفهم أو الصقهم من Excel.</td></tr>'}</tbody></table></div></div>`;
+  const a=SA.aud, PN=SA_PN[a], one=a==='mentor'?'مرشد':'شريك', done=new Set(saResp().map(r=>r.ref_id)), list=saPeople(), orgL=a==='partner'?'الجهة':'الجهة';
+  const okId=m=>m.phone&&m.email&&String(m.phone).replace(/\D/g,'').length>=9&&/.+@.+/.test(m.email);
+  box.innerHTML=`<div class="card"><div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap"><b style="flex:1">قائمة ${PN} <small style="color:#8A97A6;font-weight:400">— الدخول بالجوال والبريد المسجّلين هنا</small></b><button class="btn btn-primary" id="mnAdd">＋ ${one}</button><button class="btn btn-ghost" id="mnBulk">لصق من Excel</button></div>
+   <div style="max-height:560px;overflow:auto"><table class="data-table" style="width:100%;font-size:13px"><thead><tr><th>الاسم</th><th>${orgL}</th>${a==='partner'?'<th>المسمّى</th>':''}<th>الجوال</th><th>البريد</th><th>الحالة</th><th></th></tr></thead><tbody>${list.map(m=>`<tr style="opacity:${m.is_active?1:.5}"><td>${escHtml(m.full_name)}</td><td>${escHtml(m.org||'')}</td>${a==='partner'?`<td>${escHtml(m.job_title||'')}</td>`:''}<td dir="ltr">${escHtml(m.phone||'')}</td><td dir="ltr">${escHtml(m.email||'')}${okId(m)?'':' <span title="لا يستطيع الدخول بدون جوال وبريد صحيحين" style="color:#B3261E">⚠</span>'}</td><td>${done.has(m.id)?'✓ أجاب':'—'}</td><td style="white-space:nowrap"><button class="btn btn-ghost" data-me="${m.id}">تعديل</button> <button class="btn btn-ghost" style="color:#B3261E" data-md="${m.id}">حذف</button></td></tr>`).join('')||`<tr><td colspan="7">لا يوجد ${a==='mentor'?'مرشدون':'شركاء'} بعد. أضفهم أو الصقهم من Excel.</td></tr>`}</tbody></table></div></div>`;
   const find=id=>SA.mentors.find(m=>m.id===id), rr=()=>renderSurveyAudTab();
-  const form=m=>{ m=m||{}; const ov=guideModal(m.id?'تعديل مرشد':'إضافة مرشد',`<div class="field-inline"><label class="flabel">الاسم</label><input type="text" id="mfN" value="${escHtml(m.full_name||'')}"></div><div class="field-inline"><label class="flabel">الجهة</label><input type="text" id="mfO" value="${escHtml(m.org||'')}"></div><div class="field-inline"><label class="flabel">الجوال</label><input type="text" id="mfP" value="${escHtml(m.phone||'')}"></div><div class="field-inline"><label class="flabel">البريد</label><input type="text" id="mfE" value="${escHtml(m.email||'')}"></div><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="mfA" ${m.is_active!==false?'checked':''}> فعّال</label>`,
-    async()=>{ const g=id=>ov.querySelector('#'+id).value.trim(); if(!g('mfN')){ showToast('اكتب الاسم'); return false; }
-      const row={ full_name:g('mfN'), org:g('mfO')||null, phone:g('mfP')||null, email:g('mfE')||null, is_active:ov.querySelector('#mfA').checked };
+  const form=m=>{ m=m||{}; const ov=guideModal(m.id?'تعديل '+one:'إضافة '+one,`<div class="field-inline"><label class="flabel">الاسم</label><input type="text" id="mfN" value="${escHtml(m.full_name||'')}"></div><div class="field-inline"><label class="flabel">${orgL}</label><input type="text" id="mfO" value="${escHtml(m.org||'')}"></div>${a==='partner'?`<div class="field-inline"><label class="flabel">المسمّى الوظيفي</label><input type="text" id="mfT" value="${escHtml(m.job_title||'')}"></div>`:''}<div class="field-inline"><label class="flabel">الجوال (للدخول)</label><input type="text" id="mfP" dir="ltr" value="${escHtml(m.phone||'')}"></div><div class="field-inline"><label class="flabel">البريد (للدخول)</label><input type="text" id="mfE" dir="ltr" value="${escHtml(m.email||'')}"></div><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="mfA" ${m.is_active!==false?'checked':''}> فعّال</label>`,
+    async()=>{ const g=id=>{ const e=ov.querySelector('#'+id); return e?e.value.trim():''; }; if(!g('mfN')){ showToast('اكتب الاسم'); return false; }
+      if(g('mfP').replace(/\D/g,'').length<9||!/.+@.+/.test(g('mfE'))){ showToast('الجوال والبريد مطلوبان للدخول (جوال صحيح وبريد صحيح)'); return false; }
+      const row={ full_name:g('mfN'), org:g('mfO')||null, phone:g('mfP'), email:g('mfE').toLowerCase(), is_active:ov.querySelector('#mfA').checked, aud:a, job_title:a==='partner'?(g('mfT')||null):null };
       const res=m.id?await sb.from('survey_mentors').update(row).eq('id',m.id).select().single():await sb.from('survey_mentors').insert(row).select().single();
       if(res.error){ showToast('تعذّر الحفظ: '+res.error.message); return false; } if(m.id) Object.assign(m,res.data); else SA.mentors.push(res.data); showToast('تم الحفظ'); rr(); }); };
   box.querySelector('#mnAdd').onclick=()=>form(null);
-  box.querySelector('#mnBulk').onclick=()=>{ const ov=guideModal('لصق مرشدين من Excel',`<div style="font-size:13px;color:#5B6B7B;margin-bottom:8px">الصق صفًا لكل مرشد بالترتيب: <b>الاسم، الجهة، الجوال، البريد</b> (يفصل بينها Tab عند النسخ من Excel، أو فاصلة).</div><textarea id="mbT" rows="10" style="width:100%"></textarea>`,
-    async()=>{ const rows=ov.querySelector('#mbT').value.split('\n').map(l=>l.split(/\t|,|،/).map(x=>x.trim())).filter(r=>r[0]).map(r=>({ full_name:r[0], org:r[1]||null, phone:r[2]||null, email:r[3]||null }));
-      if(!rows.length){ showToast('لا توجد صفوف'); return false; } const { data, error } = await sb.from('survey_mentors').insert(rows).select(); if(error){ showToast('تعذّر الحفظ: '+error.message); return false; } SA.mentors.push(...data); showToast('أُضيف '+data.length+' مرشد'); rr(); }); };
-  box.querySelector('#mnLinks').onclick=()=>{ try{ navigator.clipboard.writeText(SA.mentors.filter(m=>m.is_active).map(m=>m.full_name+'\t'+(m.phone||'')+'\t'+saUrl('mentor',m.token)).join('\n')); showToast('تم نسخ الأسماء مع الروابط'); }catch(e){ showToast('تعذّر النسخ'); } };
-  box.querySelectorAll('[data-mc]').forEach(b=>b.onclick=()=>{ try{ navigator.clipboard.writeText(saUrl('mentor',find(b.dataset.mc).token)); showToast('تم نسخ الرابط'); }catch(e){ showToast('تعذّر النسخ'); } });
+  box.querySelector('#mnBulk').onclick=()=>{ const ov=guideModal('لصق '+PN+' من Excel',`<div style="font-size:13px;color:#5B6B7B;margin-bottom:8px">الصق صفًا لكل ${one} بالترتيب: <b>الاسم، الجهة، الجوال، البريد${a==='partner'?'، المسمّى الوظيفي (اختياري)':''}</b> (يفصل بينها Tab عند النسخ من Excel، أو فاصلة). الجوال والبريد مطلوبان للدخول، وتُتخطّى الصفوف الناقصة.</div><textarea id="mbT" rows="10" style="width:100%"></textarea>`,
+    async()=>{ const all=ov.querySelector('#mbT').value.split('\n').map(l=>l.split(/\t|,|،/).map(x=>x.trim())).filter(r=>r[0]);
+      const rows=all.filter(r=>(r[2]||'').replace(/\D/g,'').length>=9&&/.+@.+/.test(r[3]||'')).map(r=>({ full_name:r[0], org:r[1]||null, phone:r[2], email:r[3].toLowerCase(), aud:a, job_title:a==='partner'?(r[4]||null):null }));
+      if(!rows.length){ showToast('لا توجد صفوف صالحة (الاسم والجوال والبريد)'); return false; }
+      const { data, error } = await sb.from('survey_mentors').insert(rows).select(); if(error){ showToast('تعذّر الحفظ: '+error.message); return false; } SA.mentors.push(...data); showToast('أُضيف '+data.length+(all.length>rows.length?' وتُخطّي '+(all.length-rows.length)+' صفًا ناقصًا':'')); rr(); }); };
   box.querySelectorAll('[data-me]').forEach(b=>b.onclick=()=>form(find(b.dataset.me)));
-  box.querySelectorAll('[data-md]').forEach(b=>b.onclick=async()=>{ const m=find(b.dataset.md); if(!confirm('حذف «'+m.full_name+'» من القائمة؟ سيتوقف رابطه عن العمل (إجاباته السابقة تبقى).')) return; const { error } = await sb.from('survey_mentors').delete().eq('id',m.id); if(error) return showToast(error.message); SA.mentors=SA.mentors.filter(x=>x.id!==m.id); rr(); });
+  box.querySelectorAll('[data-md]').forEach(b=>b.onclick=async()=>{ const m=find(b.dataset.md); if(!confirm('حذف «'+m.full_name+'» من القائمة؟ لن يستطيع الدخول (إجاباته السابقة تبقى).')) return; const { error } = await sb.from('survey_mentors').delete().eq('id',m.id); if(error) return showToast(error.message); SA.mentors=SA.mentors.filter(x=>x.id!==m.id); rr(); });
 }
 function saExport(){
   const Q=saQs().filter(q=>q.is_active), R=saResp();
   const rows=R.map(r=>{ const o={ 'الاسم':r.full_name, 'الجهة / المسمّى':r.org||r.job_title||'', 'تاريخ الإرسال':String(r.submitted_at).slice(0,16).replace('T',' '), 'رقم الشهادة':r.cert_code }; Q.forEach(q=>{ o[q.label]=svAnsText(q,(r.answers||{})[q.qkey]); }); return o; });
   const wb=XLSX.utils.book_new(); const add=(n,d)=>{ const ws=XLSX.utils.json_to_sheet(d.length?d:[{}]); ws['!views']=[{rightToLeft:true}]; XLSX.utils.book_append_sheet(wb,ws,n); };
-  add('الإجابات',rows); if(SA.aud!=='partner') add('لم يجيبوا',saPendingList().map(p=>({ 'الاسم':p.name, 'الجهة / المسمّى':p.org, 'الجوال':p.phone })));
+  add('الإجابات',rows); add('لم يجيبوا',saPendingList().map(p=>({ 'الاسم':p.name, 'الجهة / المسمّى':p.org, 'الجوال':p.phone })));
   XLSX.writeFile(wb,'استبيان_'+SA_AUD[SA.aud]+'_حاضنة_ابتكار_5.xlsx');
 }
 

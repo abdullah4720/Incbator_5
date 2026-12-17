@@ -1,8 +1,8 @@
 -- ===== استبيانات المرشدين والمحكّمين والشركاء + شهادة شكر وتقدير لكل فئة =====
 -- شغّله بعد add-survey.sql و add-survey-project.sql (آمن للإعادة). لا يمس استبيان المشاركين وإجاباته.
--- المرشدون: رابط شخصي (token) لكل مرشد من قائمة تديرها من لوحة التحكم.
+-- المرشدون والشركاء: رابط عام واحد لكل فئة، والدخول بالجوال + البريد المسجّلين في قائمة تديرها من لوحة التحكم
+--   (يُطابَق آخر 9 أرقام من الجوال والبريد دون حساسية لحالة الأحرف، كما في استبيان المشاركين). الرابط الشخصي القديم (token) يبقى يعمل.
 -- المحكّمون: من داخل بوابة المحكّم، ويُتحقق من الهوية بنفس بيانات الدخول (verify_judge_login).
--- الشركاء: رابط عام، يكتب الممثل اسمه وجهته.
 
 alter table survey_questions add column if not exists audience text not null default 'participant';
 alter table survey_questions drop constraint if exists survey_questions_audience_check;
@@ -27,10 +27,15 @@ create table if not exists survey_mentors (
   is_active boolean not null default true,
   created_at timestamptz not null default now()
 );
+-- الجدول يضم المرشدين والشركاء (aud) — لكل شخص جوال وبريد للدخول
+alter table survey_mentors add column if not exists aud text not null default 'mentor';
+alter table survey_mentors drop constraint if exists survey_mentors_aud_check;
+alter table survey_mentors add constraint survey_mentors_aud_check check (aud in ('mentor','partner'));
+alter table survey_mentors add column if not exists job_title text;
 create table if not exists survey_aud_responses (
   id bigserial primary key,
   audience text not null check (audience in ('mentor','judge','partner')),
-  ref_id text,                                   -- معرّف المرشد/المحكّم (null للشركاء)
+  ref_id text,                                   -- معرّف المرشد/المحكّم/الشريك المسجّل (null للإجابات القديمة المفتوحة)
   full_name text not null, org text, job_title text,
   answers jsonb not null default '{}'::jsonb,
   submitted_at timestamptz not null default now(),
@@ -161,22 +166,29 @@ grant execute on function survey_save(uuid, jsonb, boolean, jsonb) to anon, auth
 -- تحديد هوية المستجيب: مرشد (token) أو محكّم (بيانات دخوله) أو شريك (يكتب اسمه). يُرجع ref/name/org
 create or replace function survey_aud_resolve(p_aud text, p_ident jsonb, p_who jsonb default null) returns jsonb
 language plpgsql stable security definer set search_path = public, extensions as $$
-declare mm record; jid uuid; jr record;
+declare mm record; jid uuid; jr record; v_ph text; v_em text; v_tok uuid;
 begin
-  if p_aud = 'mentor' then
-    select * into mm from survey_mentors where token = nullif(p_ident->>'token','')::uuid and is_active;
+  if p_aud in ('mentor','partner') then
+    v_tok := case when coalesce(p_ident->>'token','') ~* '^[0-9a-f-]{36}$' then (p_ident->>'token')::uuid end;
+    if v_tok is not null then
+      select * into mm from survey_mentors where token = v_tok and aud = p_aud and is_active;
+    else
+      v_ph := right(regexp_replace(coalesce(p_ident->>'phone',''), '\D', '', 'g'), 9);
+      v_em := lower(btrim(coalesce(p_ident->>'email','')));
+      if length(v_ph) < 9 or position('@' in v_em) < 2 then return null; end if;
+      select * into mm from survey_mentors
+        where aud = p_aud and is_active
+          and right(regexp_replace(coalesce(phone,''), '\D', '', 'g'), 9) = v_ph
+          and lower(btrim(coalesce(email,''))) = v_em
+        order by created_at limit 1;
+    end if;
     if not found then return null; end if;
-    return jsonb_build_object('ref', mm.id::text, 'name', mm.full_name, 'org', mm.org, 'title', null);
+    return jsonb_build_object('ref', mm.id::text, 'name', mm.full_name, 'org', mm.org, 'title', mm.job_title);
   elsif p_aud = 'judge' then
     jid := verify_judge_login(coalesce(p_ident->>'email',''), coalesce(p_ident->>'phone',''), coalesce(p_ident->>'password',''));
     if jid is null then return null; end if;
     select full_name, job_title into jr from judges where id = jid;
     return jsonb_build_object('ref', jid::text, 'name', jr.full_name, 'org', null, 'title', jr.job_title);
-  elsif p_aud = 'partner' then
-    if p_who is null or btrim(coalesce(p_who->>'name','')) = '' or btrim(coalesce(p_who->>'org','')) = '' then
-      return jsonb_build_object('ref', null, 'name', null, 'org', null, 'title', null);
-    end if;
-    return jsonb_build_object('ref', null, 'name', left(btrim(p_who->>'name'), 120), 'org', left(btrim(p_who->>'org'), 160), 'title', left(btrim(coalesce(p_who->>'title','')), 120));
   end if;
   return null;
 end $$;
@@ -193,12 +205,16 @@ revoke execute on function survey_aud_cert_json(bigint) from public, anon, authe
 -- جلب الاستبيان
 create or replace function survey_aud_get(p_aud text, p_ident jsonb default '{}'::jsonb) returns json
 language plpgsql stable security definer set search_path = public as $$
-declare s record; w jsonb; r record; v_q json; v_orgs json;
+declare s record; w jsonb; r record; v_q json;
 begin
   if p_aud not in ('mentor','judge','partner') then return json_build_object('ok', false); end if;
+  select * into s from survey_aud_settings where audience = p_aud;
+  -- بلا بيانات دخول (مرشد/شريك): نُرجع حالة الاستبيان ونص الترحيب لتُعرض شاشة الدخول (أو رسالة «مغلق»)
+  if p_aud in ('mentor','partner') and coalesce(p_ident->>'token','') = '' and coalesce(p_ident->>'phone','') = '' and coalesce(p_ident->>'email','') = '' then
+    return json_build_object('ok', true, 'login', true, 'open', coalesce(s.is_open,false), 'settings', json_build_object('title', s.title, 'intro', s.intro));
+  end if;
   w := survey_aud_resolve(p_aud, coalesce(p_ident,'{}'::jsonb));
   if w is null then return json_build_object('ok', false, 'error', 'auth'); end if;
-  select * into s from survey_aud_settings where audience = p_aud;
   if w->>'ref' is not null then
     select * into r from survey_aud_responses where audience = p_aud and ref_id = w->>'ref';
     if found then
@@ -209,11 +225,8 @@ begin
   if not coalesce(s.is_open,false) then return json_build_object('ok', true, 'open', false, 'name', w->>'name', 'org', w->>'org', 'settings', json_build_object('title', s.title)); end if;
   select coalesce(json_agg(json_build_object('key', q.qkey, 'section', q.section, 'label', q.label, 'hint', q.hint, 'type', q.qtype, 'options', q.options, 'required', q.required, 'condition', q.condition, 'scope', 'member') order by q.order_index, q.id), '[]'::json)
     into v_q from survey_questions q where q.is_active and q.audience = p_aud;
-  if p_aud = 'partner' then
-    select coalesce(json_agg(distinct org_name), '[]'::json) into v_orgs from partners where coalesce(org_name,'') <> '';
-  end if;
   return json_build_object('ok', true, 'open', true, 'status', 'new', 'name', w->>'name', 'org', w->>'org', 'title', w->>'title',
-    'settings', json_build_object('title', s.title, 'intro', s.intro, 'thanks', s.thanks), 'questions', v_q, 'orgs', v_orgs);
+    'settings', json_build_object('title', s.title, 'intro', s.intro, 'thanks', s.thanks), 'questions', v_q);
 end $$;
 grant execute on function survey_aud_get(text, jsonb) to anon, authenticated;
 
@@ -258,3 +271,7 @@ begin
   return json_build_object('ok', true, 'name', r.full_name, 'org', r.org, 'audience', r.audience, 'code', r.cert_code);
 end $$;
 grant execute on function survey_aud_cert_verify(text) to anon, authenticated;
+
+-- تصحيح: نصوص الشهادات المزروعة كانت تحمل «\n» حرفية بدل سطر جديد، فلا يظهر اسم المستلم بخطّه الكبير. آمن للإعادة.
+update survey_aud_settings set cert_body = replace(cert_body, chr(92) || 'n', chr(10)) where position(chr(92) || 'n' in cert_body) > 0;
+update survey_settings set cert_body = replace(cert_body, chr(92) || 'n', chr(10)) where position(chr(92) || 'n' in cert_body) > 0;

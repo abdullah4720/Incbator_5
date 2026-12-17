@@ -158,7 +158,7 @@ function thxFit(root){
   while(inner.offsetHeight>box.clientHeight && k>0.55){ k=+(k-0.03).toFixed(2); inner.style.fontSize=(16*k)+'px'; }
 }
 function thanksHtml(c){
-  const title=(c.title||'').trim()||'شهادة شكر وتقدير', body=(c.body||'').trim();
+  const title=(c.title||'').trim()||'شهادة شكر وتقدير', body=(c.body||'').replace(/\\n/g,'\n').trim();
   const rep=t=>t.replace(/\{المشروع\}/g,c.project||'').replace(/\{التاريخ\}/g,c.date_text||'').replace(/\{الجهة\}/g,c.org||'').replace(/\{الاسم\}/g,c.name||'');
   const lines=body.split('\n').map(l=>l.trim()).filter(Boolean), ni=lines.findIndex(l=>l==='{الاسم}');
   const intro=(ni>-1?lines.slice(0,ni):[]).map(l=>`<div style="font-size:1.19em;color:#4A5563;line-height:1.75">${certEsc(rep(l))}</div>`).join('');
@@ -314,28 +314,32 @@ async function submit(){
 function done(R){
   const x=R.cert, c={ thanks:true, audience:AUD, name:x.name, project:x.org||'', org:x.org||'', code:x.code, date_text:x.date_text, title:x.title, body:x.body, signers:x.signers, verify:location.origin+location.pathname+'?v='+x.code };
   msg(`<div class="status ok" style="margin:0 0 14px">✓ ${esc((R.settings&&R.settings.thanks)||'شكرًا لكم، تم استلام إجاباتكم.')}</div><div class="name">${esc(x.name)}</div>${x.org?`<div class="proj">${esc(x.org)}</div>`:''}
-    <div class="cprev" id="cp"></div><button class="go" id="dl">تحميل شهادة الشكر والتقدير (PDF)</button>${AUD==='judge'?'<button class="go ghost" id="back">العودة إلى بوابة المحكّم</button>':''}`);
+    <div class="cprev" id="cp"></div><button class="go" id="dl">تحميل شهادة الشكر والتقدير (PDF)</button>${AUD==='judge'?'<button class="go ghost" id="back">العودة إلى بوابة المحكّم</button>':'<button class="go ghost" id="oth">ليس أنا</button>'}`);
   const wrap=document.getElementById('cp'), w=wrap.clientWidth, k=w/1123;
   wrap.style.height=(794*k)+'px'; wrap.innerHTML=`<div style="transform:scale(${k});transform-origin:top left;width:1123px;height:794px">${certHtml(c)}</div>`; thxFit(wrap);
   document.getElementById('dl').addEventListener('click', async e=>{ const b=e.target; b.disabled=true; b.textContent='جارٍ الإنشاء…';
     try{ const blob=await certPdfBlob(c); const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='شهادة_شكر_'+x.code+'.pdf'; document.body.appendChild(a); a.click(); a.remove(); }catch(err){ console.error(err); alert('تعذّر إنشاء الملف، حاولوا مرة أخرى'); }
     b.disabled=false; b.textContent='تحميل شهادة الشكر والتقدير (PDF)'; });
+  const ot=document.getElementById('oth'); if(ot) ot.addEventListener('click',otherPerson);
   const bk=document.getElementById('back'); if(bk) bk.addEventListener('click',()=>{ try{ sessionStorage.removeItem('ib5_judge_cred'); }catch(e){} location.href='judge-portal.html'; });
 }
 
 /* ---------- الدخول حسب الفئة ---------- */
-function partnerForm(R, m){
-  msg(`<div class="name" style="margin-bottom:6px">${esc((R.settings&&R.settings.title)||TITLES.partner)}</div>
+let LOGR = null;
+const LS_ID = 'ib5_aud_ident_'+AUD;
+function loginForm(m){
+  const R = LOGR||{}, name = AUD==='mentor'?'المرشدين':'الشركاء';
+  msg(`<div class="name" style="margin-bottom:6px">${esc((R.settings&&R.settings.title)||TITLES[AUD])}</div>
     <div class="proj" style="color:var(--gray);line-height:1.9">${esc((R.settings&&R.settings.intro)||'')}</div>
-    <div class="lbl">اسم الممثل</div><input class="f" id="pwName" autocomplete="name">
-    <div class="lbl">الجهة</div><input class="f" id="pwOrg" list="pwOrgs"><datalist id="pwOrgs">${(R.orgs||[]).map(o=>`<option value="${esc(o)}">`).join('')}</datalist>
-    <div class="lbl">المسمّى الوظيفي (اختياري)</div><input class="f" id="pwTitle">
-    ${m?`<div class="status no" style="margin:0 0 12px">${m}</div>`:''}<button class="go" id="pwGo">متابعة</button>`);
-  document.getElementById('pwGo').addEventListener('click',()=>{
-    const n=document.getElementById('pwName').value.trim(), o=document.getElementById('pwOrg').value.trim();
-    if(!n||!o) return partnerForm(R,'يرجى كتابة الاسم والجهة.');
-    WHO={ name:n, org:o, title:document.getElementById('pwTitle').value.trim() }; R.name=n; R.org=o; start(R);
-  });
+    <div class="proj" style="color:var(--gray);line-height:1.9;margin-top:6px">للدخول، أدخلوا رقم الجوال والبريد الإلكتروني المسجّلين لدى الحاضنة ضمن قائمة ${name}.</div>
+    <div class="lbl">رقم الجوال</div><input class="f" id="lgPh" type="tel" inputmode="tel" autocomplete="tel" dir="ltr" placeholder="05xxxxxxxx">
+    <div class="lbl">البريد الإلكتروني</div><input class="f" id="lgEm" type="email" inputmode="email" autocomplete="email" dir="ltr" placeholder="name@example.com">
+    ${m?`<div class="status no" style="margin:0 0 12px">${m}</div>`:''}<button class="go" id="lgGo">دخول</button>`);
+  const go=()=>{ const ph=document.getElementById('lgPh').value.trim(), em=document.getElementById('lgEm').value.trim();
+    if(ph.replace(/\D/g,'').length<9||!/.+@.+/.test(em)) return loginForm('يرجى إدخال رقم جوال صحيح وبريد إلكتروني صحيح.');
+    IDENT={ phone:ph, email:em }; load(); };
+  document.getElementById('lgGo').addEventListener('click',go);
+  ['lgPh','lgEm'].forEach(id=>document.getElementById(id).addEventListener('keydown',e=>{ if(e.key==='Enter') go(); }));
 }
 function judgePwd(m){
   let se={}; try{ se=JSON.parse(sessionStorage.getItem('ib5_judge_session')||'{}'); }catch(e){}
@@ -354,13 +358,24 @@ function start(R){
 async function load(){
   msg('<div class="hi">جارٍ التحميل…</div>');
   let R; try{ const { data, error } = await SB.rpc('survey_aud_get',{ p_aud:AUD, p_ident:IDENT }); if(error) throw error; R=data; }catch(e){ console.error(e); return fatal('تعذّر الاتصال، يُرجى إعادة المحاولة.'); }
-  if(!R||!R.ok){ if(AUD==='judge'&&IDENT.password) return judgePwd('كلمة المرور غير صحيحة.'); return fatal(AUD==='mentor'?'الرابط غير صالح. يُرجى طلب الرابط الصحيح من فريق البرنامج.':'تعذّر التحقق من الهوية.'); }
+  const byList = (AUD==='mentor'||AUD==='partner');
+  if(R && R.ok && R.login){ LOGR=R; document.getElementById('title').textContent=(R.settings&&R.settings.title)||TITLES[AUD];
+    if(!R.open) return fatal('الاستبيان غير متاح حاليًا. سيُعلن فريق البرنامج عن فتحه، ويمكنكم العودة إلى هذه الصفحة حينها.');
+    return loginForm(); }
+  if(!R||!R.ok){
+    if(AUD==='judge'&&IDENT.password) return judgePwd('كلمة المرور غير صحيحة.');
+    if(byList){ const viaToken=!!IDENT.token; IDENT={}; try{ localStorage.removeItem(LS_ID); }catch(e){}
+      if(viaToken) return fatal('الرابط غير صالح. يُرجى استخدام رابط الاستبيان العام ثم الدخول برقم الجوال والبريد.');
+      if(!LOGR){ try{ const { data } = await SB.rpc('survey_aud_get',{ p_aud:AUD, p_ident:{} }); if(data&&data.login) LOGR=data; }catch(e){} }
+      return loginForm('لم نجد هذا الجوال والبريد ضمن قائمة '+(AUD==='mentor'?'المرشدين':'الشركاء')+'. تأكدوا من البيانات المسجّلة لدى الحاضنة، أو تواصلوا مع فريق البرنامج.'); }
+    return fatal('تعذّر التحقق من الهوية.'); }
+  if(byList && !IDENT.token){ try{ localStorage.setItem(LS_ID, JSON.stringify(IDENT)); }catch(e){} }
   document.getElementById('title').textContent=(R.settings&&R.settings.title)||TITLES[AUD];
   if(R.status==='submitted') return done(R);
   if(!R.open) return fatal('الاستبيان غير متاح حاليًا. سيُعلن فريق البرنامج عن فتحه، ويمكنكم العودة إلى هذه الصفحة حينها.');
-  if(AUD==='partner') return partnerForm(R);
   start(R);
 }
+function otherPerson(){ try{ localStorage.removeItem(LS_ID); }catch(e){} IDENT={}; S=null; load(); }
 async function verify(code){
   document.getElementById('title').textContent='التحقق من شهادة الشكر والتقدير';
   try{ const { data, error } = await SB.rpc('survey_aud_cert_verify',{ p_code:code }); if(error) throw error;
@@ -371,7 +386,8 @@ async function verify(code){
 if(QS.get('v')) verify(QS.get('v'));
 else if(!TITLES[AUD]) fatal('رابط غير صالح.');
 else { document.getElementById('title').textContent=TITLES[AUD];
-  if(AUD==='mentor'){ const t=QS.get('t')||''; if(!UUID_RE.test(t)) fatal('الرابط غير صالح. يُرجى طلب الرابط الصحيح من فريق البرنامج.'); else { IDENT={ token:t }; load(); } }
+  if(AUD==='mentor'||AUD==='partner'){ const t=QS.get('t')||''; let sv=null; try{ sv=JSON.parse(localStorage.getItem(LS_ID)||'null'); }catch(e){}
+    IDENT = UUID_RE.test(t) ? { token:t } : (sv&&sv.phone&&sv.email ? sv : {}); load(); }
   else if(AUD==='judge'){ let cr=null; try{ cr=JSON.parse(sessionStorage.getItem('ib5_judge_cred')||'null'); }catch(e){} if(cr&&cr.password){ IDENT=cr; load(); } else judgePwd(); }
   else load(); }
 </script>

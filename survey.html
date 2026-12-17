@@ -158,7 +158,7 @@ function thxFit(root){
   while(inner.offsetHeight>box.clientHeight && k>0.55){ k=+(k-0.03).toFixed(2); inner.style.fontSize=(16*k)+'px'; }
 }
 function thanksHtml(c){
-  const title=(c.title||'').trim()||'شهادة شكر وتقدير', body=(c.body||'').trim();
+  const title=(c.title||'').trim()||'شهادة شكر وتقدير', body=(c.body||'').replace(/\\n/g,'\n').trim();
   const rep=t=>t.replace(/\{المشروع\}/g,c.project||'').replace(/\{التاريخ\}/g,c.date_text||'').replace(/\{الجهة\}/g,c.org||'').replace(/\{الاسم\}/g,c.name||'');
   const lines=body.split('\n').map(l=>l.trim()).filter(Boolean), ni=lines.findIndex(l=>l==='{الاسم}');
   const intro=(ni>-1?lines.slice(0,ni):[]).map(l=>`<div style="font-size:1.19em;color:#4A5563;line-height:1.75">${certEsc(rep(l))}</div>`).join('');
