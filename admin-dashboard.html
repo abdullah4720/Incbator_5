@@ -10335,14 +10335,25 @@ async function renderSurveyAudTab(force){
       <input type="text" id="saLink" readonly value="${escHtml(link)}" style="flex:1;min-width:220px;direction:ltr" onclick="this.select()"><button class="btn btn-ghost" id="saCopy">نسخ الرابط</button>
     </div>
     <div style="font-size:12.5px;color:#5B6B7B;margin-top:8px">${a==='judge'?'يظهر للمحكّم زر «استبيان المحكّمين» في لوحته داخل البوابة، ويتحقق النظام من هويته ببيانات دخوله.':a==='partner'?'رابط عام واحد للجميع: يدخل الممثل بجواله وبريده المسجّلين في تبويب «الشركاء». وتُصدَر له شهادة شكر بعد الإرسال (مرة واحدة لكل ممثل).':'رابط عام واحد للجميع: يدخل المرشد بجواله وبريده المسجّلين في تبويب «المرشدون». وتُصدَر له شهادة شكر فور الإرسال (مرة واحدة).'}</div>
-    <div style="display:flex;gap:6px;margin-top:14px;flex-wrap:wrap">${tb('results','النتائج')}${tb('resp','الإجابات')}${tb('qs','الأسئلة')}${tb('settings','النص والشهادة')}${a!=='judge'?tb('mentors',SA_PN[a]+' ('+saPeople().length+')'):''}${tb('pending','لم يجيبوا')}<span style="flex:1"></span><button class="btn btn-ghost" id="saXls">تصدير Excel</button><button class="btn btn-ghost" id="saRef">تحديث</button></div></div><div id="saBody"></div>`;
+    <div style="display:flex;gap:6px;margin-top:14px;flex-wrap:wrap">${tb('results','النتائج')}${tb('resp','الإجابات')}${tb('qs','الأسئلة')}${tb('settings','النص والشهادة')}${a!=='judge'?tb('mentors',SA_PN[a]+' ('+saPeople().length+')'):tb('judges','المحكّمون ('+SA.judges.length+')')}${tb('pending','لم يجيبوا')}<span style="flex:1"></span><button class="btn btn-ghost" id="saXls">تصدير Excel</button><button class="btn btn-ghost" id="saRef">تحديث</button></div></div><div id="saBody"></div>`;
   const $=s=>el.querySelector(s);
   $('#saOpen').onchange=async e=>{ const { error } = await sb.from('survey_aud_settings').update({ is_open:e.target.checked }).eq('audience',a); if(error){ showToast('تعذّر الحفظ: '+error.message); e.target.checked=!e.target.checked; return; } st.is_open=e.target.checked; showToast(e.target.checked?'تم فتح الاستبيان':'تم إغلاق الاستبيان'); };
   const cp=$('#saCopy'); if(cp) cp.onclick=()=>{ try{ navigator.clipboard.writeText(link); showToast('تم نسخ الرابط'); }catch(e){ $('#saLink').select(); document.execCommand('copy'); showToast('تم نسخ الرابط'); } };
   $('#saRef').onclick=()=>renderSurveyAudTab(true); $('#saXls').onclick=saExport;
   el.querySelectorAll('[data-saa]').forEach(b=>b.onclick=()=>{ SA.aud=b.dataset.saa; SA.tab='results'; renderSurveyAudTab(); });
   el.querySelectorAll('[data-sat]').forEach(b=>b.onclick=()=>{ SA.tab=b.dataset.sat; renderSurveyAudTab(); });
-  ({ results:saResults, resp:saRespTab, qs:saQuestions, settings:saSettings, mentors:saMentors, pending:saPending })[SA.tab]($('#saBody'));
+  ({ results:saResults, resp:saRespTab, qs:saQuestions, settings:saSettings, mentors:saMentors, judges:saJudges, pending:saPending })[SA.tab]($('#saBody'));
+}
+function saJudges(box){
+  const done=new Set(saResp().map(r=>r.ref_id)), L=SA.judges;
+  box.innerHTML=`<div class="card"><div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap"><b style="flex:1">المحكّمون <small style="color:#8A97A6;font-weight:400">— هم أنفسهم محكّمو نظام التحكيم</small></b><button class="btn btn-primary" id="jvXl">استيراد من Excel</button><button class="btn btn-ghost" id="jvTpl">قالب Excel</button></div>
+   <div class="req-banner" style="margin-bottom:10px">كل محكّم يُنشئ كلمة مروره بنفسه عند أول دخول لبوابة المحكّم، ويجب أن يكتب جواله بالصيغة المسجّلة هنا (05xxxxxxxx) وبريده كما هو. الإضافة الفردية والتعديل والإسناد من تبويب «التحكيم ← المحكّمون».</div>
+   <div style="max-height:520px;overflow:auto"><table class="data-table" style="width:100%;font-size:13px"><thead><tr><th>الاسم</th><th>المسمى</th><th>الجوال</th><th>البريد</th><th>الحالة</th><th>الاستبيان</th></tr></thead><tbody>${L.map(j=>`<tr style="opacity:${j.is_active?1:.5}"><td>${escHtml(j.full_name)}</td><td>${escHtml(j.job_title||'')}</td><td dir="ltr">${escHtml(j.phone||'')}</td><td dir="ltr">${escHtml(j.email||'')}</td><td>${j.is_active?'نشط':'موقوف'}</td><td>${done.has(j.id)?'✓ أجاب':'—'}</td></tr>`).join('')||'<tr><td colspan="6">لا يوجد محكّمون بعد. استورد قائمتهم من Excel.</td></tr>'}</tbody></table></div></div>`;
+  box.querySelector('#jvTpl').onclick=()=>xiTemplate('judge');
+  box.querySelector('#jvXl').onclick=()=>xiImport({ title:'استيراد المحكّمين من Excel', kind:'judge', existing:()=>SA.judges,
+    note:'كل محكّم يُنشئ كلمة مروره بنفسه عند أول دخول لبوابة المحكّم، ويجب أن يكتب جواله بالصيغة المسجّلة هنا (05xxxxxxxx) وبريده كما هو.',
+    insert:rows=>sb.from('judges').insert(rows.map(r=>({ full_name:r.name, email:r.email, phone:r.phone, job_title:r.title||null }))).select('id, full_name, email, phone, is_active, job_title'),
+    after:data=>{ SA.judges.push(...data); renderSurveyAudTab(); } });
 }
 function saSettings(box){
   const s=SA.st[SA.aud]||{}, sg=(s.cert_signers&&s.cert_signers.length?s.cert_signers:[{},{},{}]).concat([{},{},{}]).slice(0,3);
