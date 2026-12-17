@@ -3454,7 +3454,7 @@ async function renderJudgingJudges(){
 
   content.innerHTML = `
     ${roundSelectorHTML()}
-    <div style="text-align:left;margin-bottom:14px;display:flex;gap:8px;justify-content:flex-end"><button class="btn btn-ghost btn-sm" id="exportJudgesBtn">${icon('download',{size:13})} تصدير المحكّمين (Excel)</button><button class="btn btn-primary btn-sm" id="addJudgeBtn">+ إضافة محكّم</button></div>
+    <div style="text-align:left;margin-bottom:14px;display:flex;gap:8px;justify-content:flex-end"><button class="btn btn-ghost btn-sm" id="exportJudgesBtn">${icon('download',{size:13})} تصدير المحكّمين (Excel)</button><button class="btn btn-ghost btn-sm" id="tplJudgesBtn">قالب Excel</button><button class="btn btn-ghost btn-sm" id="importJudgesBtn">استيراد من Excel</button><button class="btn btn-primary btn-sm" id="addJudgeBtn">+ إضافة محكّم</button></div>
     ${JUDGES_CACHE.length===0 ? `<div class="empty-hint">لا يوجد محكّمون بعد</div>` : `
     <div class="card"><div class="table-wrap"><table>
       <thead><tr><th>المحكّم</th><th>المسمى الوظيفي/التخصص</th><th>فرق معيَّنة</th><th>درجات مسجَّلة</th><th>كلمة المرور</th><th>الحالة</th><th></th></tr></thead>
@@ -3478,6 +3478,11 @@ async function renderJudgingJudges(){
   `;
   bindRoundSelector(renderJudgingJudges);
   document.getElementById('addJudgeBtn').addEventListener('click', ()=>openJudgeModal(null));
+  document.getElementById('tplJudgesBtn').addEventListener('click', ()=>xiTemplate('judge'));
+  document.getElementById('importJudgesBtn').addEventListener('click', ()=>xiImport({ title:'استيراد المحكّمين من Excel', kind:'judge', existing:()=>JUDGES_CACHE,
+    note:'كل محكّم يُنشئ كلمة مروره بنفسه عند أول دخول لبوابة المحكّم، ويجب أن يكتب جواله بالصيغة المسجّلة هنا (05xxxxxxxx) وبريده كما هو.',
+    insert:rows=>sb.from('judges').insert(rows.map(r=>({ full_name:r.name, email:r.email, phone:r.phone, job_title:r.title||null }))).select(),
+    after:()=>renderJudgingJudges() }));
   document.getElementById('exportJudgesBtn').addEventListener('click', ()=>{
     if(typeof XLSX==='undefined'){ showToast('تعذّر تحميل مكتبة التصدير'); return; }
     if(!JUDGES_CACHE.length){ showToast('لا يوجد محكّمون للتصدير'); return; }
@@ -9532,6 +9537,73 @@ async function guideLoad(){
   const g = await sb.from('form_settings').select('guide_restricted').eq('id',1).maybeSingle();
   GA.restricted = g.error ? undefined : (g.data ? g.data.guide_restricted !== false : true);
 }
+/* ===== استيراد Excel: مرشدون / شركاء / محكّمون (قراءة الأعمدة بأسمائها + معاينة قبل الحفظ + قالب) ===== */
+const xiKey = s => String(s==null?'':s).toLowerCase().replace(/[\u064B-\u0652\u0640]/g,'').replace(/[\s\u200f\u200e\/_\-\.\(\)\*:،]/g,'').replace(/[أإآ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه');
+const XI_ALIAS = (()=>{ const A={
+  name:['الاسم','الاسم الكامل','اسم المرشد','اسم المحكم','اسم الممثل','اسم الشريك','name','full name','fullname'],
+  org:['الجهة','اسم الجهة','المنشأة','الشركة','المؤسسة','جهة العمل','org','organization','company'],
+  phone:['الجوال','رقم الجوال','الهاتف','رقم الهاتف','الموبايل','رقم الموبايل','phone','mobile'],
+  email:['البريد','البريد الإلكتروني','البريد الالكتروني','الايميل','الإيميل','ايميل','email','mail'],
+  title:['المسمى','المسمى الوظيفي','الوظيفة','التخصص','المسمى الوظيفي / التخصص','title','job title','position'] };
+  const o={}; Object.keys(A).forEach(k=>o[k]=A[k].map(xiKey)); return o; })();
+function xiFieldOf(h){ const k=xiKey(h); if(!k) return null;
+  for(const f in XI_ALIAS) if(XI_ALIAS[f].includes(k)) return f;
+  for(const f in XI_ALIAS) if(XI_ALIAS[f].some(a=>a.length>=4&&k.startsWith(a))) return f;
+  return null; }
+function xiPhone(v){ let d=String(v==null?'':v).replace(/[٠-٩]/g,c=>'٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/[۰-۹]/g,c=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(c)).replace(/\D/g,'');
+  if(d.startsWith('00966')) d=d.slice(5); else if(d.startsWith('966')) d=d.slice(3);
+  if(d.length===9&&d[0]==='5') d='0'+d; return d; }
+const xiOkEmail = e => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+/* aoa: صفوف الجدول. kind: 'people' (مرشد/شريك) أو 'judge'. existing: [{phone,email}] للمسجّلين مسبقًا */
+function xiParse(aoa, kind, existing){
+  const fb = kind==='judge' ? ['name','email','phone','title'] : ['name','org','phone','email','title'];
+  let hi=-1, map=null;
+  for(let i=0;i<Math.min(aoa.length,6);i++){ const m={}; let c=0; (aoa[i]||[]).forEach((h,ci)=>{ const f=xiFieldOf(h); if(f&&m[f]==null){ m[f]=ci; c++; } }); if(c>=2){ hi=i; map=m; break; } }
+  let fallback=false; if(!map){ fallback=true; hi=-1; map={}; fb.forEach((f,i)=>map[f]=i); }
+  const key = r => kind==='judge' ? r.email : (r.phone.slice(-9)+'|'+r.email);
+  const have=new Set((existing||[]).map(e=>kind==='judge'?String(e.email||'').trim().toLowerCase():(xiPhone(e.phone).slice(-9)+'|'+String(e.email||'').trim().toLowerCase())));
+  const seen=new Set(), rows=[];
+  for(let i=hi+1;i<aoa.length;i++){ const a=aoa[i]||[]; const g=f=>map[f]==null?'':String(a[map[f]]==null?'':a[map[f]]).trim();
+    const r={ n:i+1, name:g('name').replace(/\s+/g,' '), org:g('org'), phone:xiPhone(g('phone')), email:g('email').toLowerCase().replace(/\s+/g,''), title:g('title') };
+    if(!r.name&&!r.phone&&!r.email&&!r.org) continue;
+    const bad=[]; if(!r.name) bad.push('الاسم ناقص'); if(r.phone.length<9) bad.push('الجوال غير صحيح'); if(!xiOkEmail(r.email)) bad.push('البريد غير صحيح');
+    if(bad.length){ r.st='bad'; r.why=bad.join('، '); }
+    else if(have.has(key(r))){ r.st='exists'; r.why='موجود مسبقًا'; }
+    else if(seen.has(key(r))){ r.st='dup'; r.why='مكرر في الملف'; }
+    else { r.st='ok'; r.why=''; seen.add(key(r)); }
+    rows.push(r); }
+  return { rows, fallback, hasOrg:map.org!=null||kind!=='judge', ok:rows.filter(r=>r.st==='ok') };
+}
+function xiTemplate(kind, partner){
+  if(typeof XLSX==='undefined'){ showToast('تعذّر تحميل مكتبة Excel'); return; }
+  const hdr = kind==='judge' ? ['الاسم الكامل','البريد الإلكتروني','الجوال','المسمى الوظيفي / التخصص'] : (partner?['الاسم','الجهة','الجوال','البريد الإلكتروني','المسمى الوظيفي']:['الاسم','الجهة','الجوال','البريد الإلكتروني']);
+  const ws=XLSX.utils.aoa_to_sheet([hdr]); ws['!cols']=hdr.map(()=>({wch:26})); ws['!views']=[{rightToLeft:true}];
+  const help=XLSX.utils.aoa_to_sheet([['تعليمات'],['1) اكتب صفًا لكل شخص تحت العناوين في الورقة الأولى، ولا تغيّر أسماء الأعمدة.'],['2) الجوال: 05xxxxxxxx — وإن حذف Excel الصفر من البداية فسيُستعاد تلقائيًا.'],['3) البريد الإلكتروني والجوال مطلوبان للدخول.'],kind==='judge'?['4) المحكّم يُنشئ كلمة مروره بنفسه عند أول دخول لبوابة المحكّم، ويكتب جواله بالصيغة المسجّلة (05xxxxxxxx).']:['4) يدخل الشخص برقم الجوال والبريد المسجّلين هنا.']]);
+  help['!cols']=[{wch:90}]; help['!views']=[{rightToLeft:true}];
+  const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'البيانات'); XLSX.utils.book_append_sheet(wb,help,'تعليمات');
+  XLSX.writeFile(wb, kind==='judge'?'قالب_المحكّمين.xlsx':(partner?'قالب_الشركاء.xlsx':'قالب_المرشدين.xlsx'));
+}
+/* cfg: { title, kind, partner, existing: ()=>[...], insert: async(rows)=>({data,error}), after:(data)=>void, note } */
+function xiImport(cfg){
+  if(typeof XLSX==='undefined'){ showToast('تعذّر تحميل مكتبة Excel'); return; }
+  const inp=document.createElement('input'); inp.type='file'; inp.accept='.xlsx,.xls,.csv'; inp.style.display='none'; document.body.appendChild(inp);
+  inp.onchange=async()=>{ const f=inp.files[0]; inp.remove(); if(!f) return;
+    let aoa; try{ const wb=XLSX.read(await f.arrayBuffer(),{type:'array'}); aoa=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:false,defval:''}); }catch(e){ console.error(e); showToast('تعذّرت قراءة الملف — تأكد أنه Excel أو CSV'); return; }
+    const P=xiParse(aoa,cfg.kind,cfg.existing());
+    if(!P.rows.length){ showToast('لم أجد صفوفًا في الملف'); return; }
+    const cnt=st=>P.rows.filter(r=>r.st===st).length, col={ok:'#0A8F74',bad:'#B3261E',dup:'#B26A00',exists:'#5B6B7B'}, lbl={ok:'صالح',bad:'ناقص',dup:'مكرر',exists:'موجود'};
+    const shown=P.rows.slice(0,300);
+    const ov=guideModal(cfg.title,`<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;font-size:13px"><span class="badge ok">صالح ${cnt('ok')}</span><span class="badge no">ناقص ${cnt('bad')}</span><span class="badge mid">مكرر في الملف ${cnt('dup')}</span><span class="badge mid">موجود مسبقًا ${cnt('exists')}</span></div>
+      ${P.fallback?'<div class="req-banner" style="margin-bottom:8px">لم أتعرّف على عناوين الأعمدة فاعتمدتُ الترتيب: '+(cfg.kind==='judge'?'الاسم، البريد، الجوال، المسمى':'الاسم، الجهة، الجوال، البريد')+'. راجع المعاينة جيدًا.</div>':''}
+      ${cfg.note?`<div class="req-banner" style="margin-bottom:8px">${cfg.note}</div>`:''}
+      <div style="max-height:360px;overflow:auto"><table class="data-table" style="width:100%;font-size:12.5px"><thead><tr><th>صف</th><th>الاسم</th>${cfg.kind==='judge'?'':'<th>الجهة</th>'}<th>الجوال</th><th>البريد</th><th>الحالة</th></tr></thead><tbody>${shown.map(r=>`<tr style="opacity:${r.st==='ok'?1:.7}"><td>${r.n}</td><td>${escHtml(r.name)}</td>${cfg.kind==='judge'?'':`<td>${escHtml(r.org)}</td>`}<td dir="ltr">${escHtml(r.phone)}</td><td dir="ltr">${escHtml(r.email)}</td><td style="color:${col[r.st]};white-space:nowrap">${lbl[r.st]}${r.why?' — '+escHtml(r.why):''}</td></tr>`).join('')}</tbody></table></div>${P.rows.length>shown.length?`<div style="font-size:12px;color:#5B6B7B;margin-top:6px">المعروض أول ${shown.length} من ${P.rows.length} صفًا (الاستيراد يشمل كل الصالح).</div>`:''}`,
+      async()=>{ const rows=P.ok; if(!rows.length){ showToast('لا توجد صفوف صالحة للاستيراد'); return false; }
+        const got=[]; for(let i=0;i<rows.length;i+=100){ const { data, error } = await cfg.insert(rows.slice(i,i+100)); if(error){ showToast('تعذّر الحفظ: '+error.message+(got.length?' (حُفظ '+got.length+' قبل الخطأ)':'')); if(got.length) cfg.after(got); return false; } got.push(...(data||[])); }
+        showToast('تم استيراد '+got.length+(P.rows.length>got.length?' وتخطّي '+(P.rows.length-got.length):'')); cfg.after(got); });
+    const b=ov.querySelector('#gmSave'); const n=P.ok.length; b.textContent='استيراد '+n+(n>=3&&n<=10?' صفوف':' صفًا'); if(!P.ok.length) b.disabled=true; };
+  inp.click();
+}
+
 function guideModal(title, bodyHtml, onSave){
   const ov=document.createElement('div');
   ov.style.cssText='position:fixed;inset:0;background:rgba(20,20,79,.55);z-index:9999;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:30px 12px';
@@ -10302,7 +10374,7 @@ function saPending(box){
 function saMentors(box){
   const a=SA.aud, PN=SA_PN[a], one=a==='mentor'?'مرشد':'شريك', done=new Set(saResp().map(r=>r.ref_id)), list=saPeople(), orgL=a==='partner'?'الجهة':'الجهة';
   const okId=m=>m.phone&&m.email&&String(m.phone).replace(/\D/g,'').length>=9&&/.+@.+/.test(m.email);
-  box.innerHTML=`<div class="card"><div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap"><b style="flex:1">قائمة ${PN} <small style="color:#8A97A6;font-weight:400">— الدخول بالجوال والبريد المسجّلين هنا</small></b><button class="btn btn-primary" id="mnAdd">＋ ${one}</button><button class="btn btn-ghost" id="mnBulk">لصق من Excel</button></div>
+  box.innerHTML=`<div class="card"><div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap"><b style="flex:1">قائمة ${PN} <small style="color:#8A97A6;font-weight:400">— الدخول بالجوال والبريد المسجّلين هنا</small></b><button class="btn btn-primary" id="mnAdd">＋ ${one}</button><button class="btn btn-ghost" id="mnXl">استيراد ملف Excel</button><button class="btn btn-ghost" id="mnTpl">قالب Excel</button><button class="btn btn-ghost" id="mnBulk">لصق</button></div>
    <div style="max-height:560px;overflow:auto"><table class="data-table" style="width:100%;font-size:13px"><thead><tr><th>الاسم</th><th>${orgL}</th>${a==='partner'?'<th>المسمّى</th>':''}<th>الجوال</th><th>البريد</th><th>الحالة</th><th></th></tr></thead><tbody>${list.map(m=>`<tr style="opacity:${m.is_active?1:.5}"><td>${escHtml(m.full_name)}</td><td>${escHtml(m.org||'')}</td>${a==='partner'?`<td>${escHtml(m.job_title||'')}</td>`:''}<td dir="ltr">${escHtml(m.phone||'')}</td><td dir="ltr">${escHtml(m.email||'')}${okId(m)?'':' <span title="لا يستطيع الدخول بدون جوال وبريد صحيحين" style="color:#B3261E">⚠</span>'}</td><td>${done.has(m.id)?'✓ أجاب':'—'}</td><td style="white-space:nowrap"><button class="btn btn-ghost" data-me="${m.id}">تعديل</button> <button class="btn btn-ghost" style="color:#B3261E" data-md="${m.id}">حذف</button></td></tr>`).join('')||`<tr><td colspan="7">لا يوجد ${a==='mentor'?'مرشدون':'شركاء'} بعد. أضفهم أو الصقهم من Excel.</td></tr>`}</tbody></table></div></div>`;
   const find=id=>SA.mentors.find(m=>m.id===id), rr=()=>renderSurveyAudTab();
   const form=m=>{ m=m||{}; const ov=guideModal(m.id?'تعديل '+one:'إضافة '+one,`<div class="field-inline"><label class="flabel">الاسم</label><input type="text" id="mfN" value="${escHtml(m.full_name||'')}"></div><div class="field-inline"><label class="flabel">${orgL}</label><input type="text" id="mfO" value="${escHtml(m.org||'')}"></div>${a==='partner'?`<div class="field-inline"><label class="flabel">المسمّى الوظيفي</label><input type="text" id="mfT" value="${escHtml(m.job_title||'')}"></div>`:''}<div class="field-inline"><label class="flabel">الجوال (للدخول)</label><input type="text" id="mfP" dir="ltr" value="${escHtml(m.phone||'')}"></div><div class="field-inline"><label class="flabel">البريد (للدخول)</label><input type="text" id="mfE" dir="ltr" value="${escHtml(m.email||'')}"></div><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="mfA" ${m.is_active!==false?'checked':''}> فعّال</label>`,
@@ -10312,6 +10384,10 @@ function saMentors(box){
       const res=m.id?await sb.from('survey_mentors').update(row).eq('id',m.id).select().single():await sb.from('survey_mentors').insert(row).select().single();
       if(res.error){ showToast('تعذّر الحفظ: '+res.error.message); return false; } if(m.id) Object.assign(m,res.data); else SA.mentors.push(res.data); showToast('تم الحفظ'); rr(); }); };
   box.querySelector('#mnAdd').onclick=()=>form(null);
+  box.querySelector('#mnTpl').onclick=()=>xiTemplate('people',a==='partner');
+  box.querySelector('#mnXl').onclick=()=>xiImport({ title:'استيراد '+PN+' من Excel', kind:'people', existing:()=>saPeople(),
+    insert:rows=>sb.from('survey_mentors').insert(rows.map(r=>({ full_name:r.name, org:r.org||null, phone:r.phone, email:r.email, aud:a, job_title:a==='partner'?(r.title||null):null }))).select(),
+    after:data=>{ SA.mentors.push(...data); rr(); } });
   box.querySelector('#mnBulk').onclick=()=>{ const ov=guideModal('لصق '+PN+' من Excel',`<div style="font-size:13px;color:#5B6B7B;margin-bottom:8px">الصق صفًا لكل ${one} بالترتيب: <b>الاسم، الجهة، الجوال، البريد${a==='partner'?'، المسمّى الوظيفي (اختياري)':''}</b> (يفصل بينها Tab عند النسخ من Excel، أو فاصلة). الجوال والبريد مطلوبان للدخول، وتُتخطّى الصفوف الناقصة.</div><textarea id="mbT" rows="10" style="width:100%"></textarea>`,
     async()=>{ const all=ov.querySelector('#mbT').value.split('\n').map(l=>l.split(/\t|,|،/).map(x=>x.trim())).filter(r=>r[0]);
       const rows=all.filter(r=>(r[2]||'').replace(/\D/g,'').length>=9&&/.+@.+/.test(r[3]||'')).map(r=>({ full_name:r[0], org:r[1]||null, phone:r[2], email:r[3].toLowerCase(), aud:a, job_title:a==='partner'?(r[4]||null):null }));
