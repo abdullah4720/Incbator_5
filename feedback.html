@@ -140,17 +140,14 @@ function certHtml(c){
   </div>`;
 }
 
-/* ===== شهادة رسمية بهوية حاضنة ابتكار (المشاركون والمرشدون والمحكّمون والشركاء) — على نسق شهادات هاكثون السيرة ===== */
-function thxTopStrip(){
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="1123" height="10" viewBox="0 0 1123 10"><rect width="281" height="10" fill="#00BFA5"/><rect x="281" width="281" height="10" fill="#7AD03A"/><rect x="562" width="281" height="10" fill="#F7B731"/><rect x="843" width="280" height="10" fill="#9B05B9"/></svg>`;
-}
-function thxPulse(){   // خطوط النبض: عنصر هوية الحاضنة المميز
-  const H=[[18,28,'#9B05B9'],[30,16,'#63D654'],[8,38,'#9B05B9'],[28,18,'#FCC242'],[22,24,'#00BF9C'],[34,12,'#9B05B9'],[14,32,'#63D654'],[26,20,'#FCC242'],[4,42,'#9B05B9'],[32,14,'#00BF9C'],[16,30,'#FCC242'],[24,22,'#63D654']];
-  let g=''; for(let x=6,i=0;x<1123+360;x+=30,i++){ const h=H[i%12]; g+=`<rect x="${x}" y="${h[0]}" width="3" height="${h[1]}" fill="${h[2]}"/>`; }
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="1123" height="46" viewBox="0 0 1123 46">${g}</svg>`;
-}
-function thxBand(){
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="1123" height="120" viewBox="0 0 1123 120"><defs><linearGradient id="g" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#14144F"/><stop offset=".7" stop-color="#1D1D63"/><stop offset="1" stop-color="#262070"/></linearGradient></defs><rect width="1123" height="120" fill="url(#g)"/><rect y="0" width="1123" height="3" fill="#00BF9C"/></svg>`;
+/* ===== شهادة شكر وتقدير بهوية حاضنة ابتكار 5 — بنفس النعومة والهدوء (رأس أبيض + خطوط نبض رفيعة معلّقة + إطار العنوان) ===== */
+function thxRng(code){ let h=2166136261; for(const ch of String(code||'INC5')){ h^=ch.charCodeAt(0); h=Math.imul(h,16777619); } return ()=>{ h^=h<<13; h^=h>>>17; h^=h<<5; return ((h>>>0)%1000)/1000; }; }
+function thxLines(code){   // خطوط النبض الرفيعة: أطوالها مشتقة من رمز الشهادة فلكل شهادة نمط خاص
+  const r=thxRng(code), W=1123, H=160, COL=['#FCC242','#00BF9C','#63D654','#14144F','#9B05B9','#00BF9C','#FCC242','#63D654'];
+  const n=17, x0=W*0.285, x1=W*0.715, step=(x1-x0)/(n-1); let g='';
+  for(let i=0;i<n;i++){ const x=x0+i*step+(r()-.5)*10, len=22+Math.pow(r(),1.15)*(H-34), c=COL[Math.floor(r()*COL.length)];
+    g+=`<line x1="${x.toFixed(1)}" y1="0" x2="${x.toFixed(1)}" y2="${len.toFixed(1)}" stroke="${c}" stroke-width="2.4" stroke-linecap="round" opacity="${(0.55+r()*0.4).toFixed(2)}"/>`; }
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${g}</svg>`;
 }
 function thxFit(root){
   const box=root.querySelector('.thx-body'), inner=root.querySelector('.thx-inner'); if(!box||!inner) return;
@@ -161,30 +158,25 @@ function thanksHtml(c){
   const title=(c.title||'').trim()||'شهادة شكر وتقدير', body=(c.body||'').replace(/\\n/g,'\n').trim();
   const rep=t=>t.replace(/\{المشروع\}/g,c.project||'').replace(/\{التاريخ\}/g,c.date_text||'').replace(/\{الجهة\}/g,c.org||'').replace(/\{الاسم\}/g,c.name||'');
   const lines=body.split('\n').map(l=>l.trim()).filter(Boolean), ni=lines.findIndex(l=>l==='{الاسم}');
-  const intro=(ni>-1?lines.slice(0,ni):[]).map(l=>`<div style="font-size:1.19em;color:#4A5563;line-height:1.75">${certEsc(rep(l))}</div>`).join('');
-  const rest=(ni>-1?lines.slice(ni+1):lines).map(l=>`<div style="font-size:1.22em;color:#4A5563;line-height:1.85">${certEsc(rep(l))}</div>`).join('');
+  const intro=(ni>-1?lines.slice(0,ni):[]).map(l=>`<div style="font-size:1.28em;color:#3E4A63;line-height:1.9">${certEsc(rep(l))}</div>`).join('');
+  const rest=(ni>-1?lines.slice(ni+1):lines).map(l=>`<div style="font-size:1.28em;color:#3E4A63;line-height:2">${certEsc(rep(l))}</div>`).join('');
   const svg=x=>'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(x);
   const sg=(c.signers||[]).filter(x=>x&&(x.name||x.title)).slice(0,3);
-  const sign=sg.length?sg.map(x=>`<div style="text-align:center"><b style="display:block;color:#fff;font-size:1.25em;font-weight:700">${certEsc(x.name||'')}</b><span>${certEsc(x.title||'')}</span></div>`).join(''):`<div style="text-align:center"><b style="display:block;color:#fff;font-size:1.25em;font-weight:700">اللجنة المنظمة لحاضنة ابتكار</b></div>`;
-  return `<div style="width:1123px;height:794px;box-sizing:border-box;background:#fff;position:relative;overflow:hidden;font-family:'IBM Plex Sans Arabic','Cairo',Tahoma,sans-serif;direction:rtl;color:#14144F">
-    <img src="${svg(thxTopStrip())}" style="position:absolute;top:0;left:0;width:1123px;height:10px">
-    <div style="position:absolute;top:58px;left:60px;right:60px;display:flex;justify-content:space-between;align-items:center"><img src="${SHOW_LOGO_INC}" style="height:62px;width:auto;object-fit:contain"><img src="${SHOW_LOGO_QU}" style="height:62px;width:auto;object-fit:contain"></div>
-    <div class="thx-body" style="position:absolute;top:140px;bottom:176px;left:90px;right:90px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center"><div class="thx-inner" style="width:100%;font-size:16px">
-      <div style="font-size:2.7em;font-weight:700;color:#14144F;line-height:1.2">حاضنة ابتكار</div>
-      <div style="font-size:.78em;letter-spacing:3px;color:#00846E;font-weight:600;margin-top:2px;direction:ltr">INNOVATION INCUBATOR &nbsp;·&nbsp; 5th EDITION</div>
-      <div style="width:70px;height:3px;background:linear-gradient(90deg,#00BF9C,#63D654);margin:12px auto 10px;border-radius:2px"></div>
-      <div style="font-size:2.2em;font-weight:700;color:#00846E;line-height:1.3">${certEsc(title)}</div>
-      <div style="margin-top:10px">${intro}</div>
-      <div style="font-size:2.7em;font-weight:700;color:#14144F;margin:4px 0 4px;line-height:1.4">${certEsc(c.name)}</div>
-      <div style="width:250px;height:4px;background:linear-gradient(90deg,#00846E,#00BF9C,#63D654);margin:0 auto 12px;border-radius:2px"></div>
+  const sign=sg.length?`<div style="position:absolute;left:90px;right:90px;bottom:54px;display:flex;justify-content:center;gap:90px">${sg.map(x=>`<div style="text-align:center;min-width:190px"><div style="height:1px;background:#C9D3D0;margin-bottom:8px"></div><b style="display:block;color:#14144F;font-size:15.5px;font-weight:700">${certEsc(x.name||'')}</b><span style="color:#6A7690;font-size:12.5px">${certEsc(x.title||'')}</span></div>`).join('')}</div>`:'';
+  return `<div style="width:1123px;height:794px;box-sizing:border-box;background:#F2F6F4;position:relative;overflow:hidden;font-family:'IBM Plex Sans Arabic','Cairo',Tahoma,sans-serif;direction:rtl;color:#14144F">
+    <div style="position:absolute;top:0;left:0;right:0;height:176px;background:#fff;box-shadow:0 1px 0 #E3EAE7"></div>
+    <img src="${svg(thxLines(c.code))}" style="position:absolute;top:176px;left:0;width:1123px;height:160px">
+    <div style="position:absolute;top:34px;right:60px;text-align:center"><img src="${SHOW_LOGO_QU}" style="height:62px;width:auto;object-fit:contain;display:block;margin:0 auto"><div style="font-size:13px;color:#14144F;margin-top:6px">مركز الابتكار والملكية الفكرية</div></div>
+    <div style="position:absolute;top:44px;left:60px"><img src="${SHOW_LOGO_INC}" style="height:76px;width:auto;object-fit:contain;display:block"></div>
+    <div style="position:absolute;top:352px;left:0;right:0;text-align:center"><span style="display:inline-block;border:2px solid #00BFA5;border-radius:999px;padding:12px 56px;font-size:30px;font-weight:700;color:#14144F;background:#F2F6F4">${certEsc(title)}</span></div>
+    <div class="thx-body" style="position:absolute;top:438px;bottom:${sg.length?150:86}px;left:100px;right:100px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center"><div class="thx-inner" style="width:100%;font-size:16px">
+      ${intro}
+      <div style="display:inline-block;font-size:2.35em;font-weight:700;color:#14144F;line-height:1.5;margin:4px 0 0">${certEsc(c.name)}</div>
+      <div style="width:150px;height:3px;background:#63D654;margin:7px auto 12px;border-radius:2px"></div>
       ${rest}
     </div></div>
-    <img src="${svg(thxPulse())}" style="position:absolute;bottom:120px;left:0;width:1123px;height:46px">
-    <img src="${svg(thxBand())}" style="position:absolute;bottom:0;left:0;width:1123px;height:120px">
-    <div style="position:absolute;bottom:22px;left:70px;right:70px;display:flex;justify-content:space-between;align-items:flex-end;color:#E3E7EB;font-size:14.5px;line-height:1.7">
-      <div style="display:flex;flex-direction:column;align-items:center;gap:4px"><div>مع خالص الشكر والتقدير،</div><div style="display:flex;gap:46px">${sign}</div></div>
-      <div style="text-align:left;color:#fff;direction:rtl;text-shadow:0 1px 3px rgba(0,0,0,.45)">${c.date_text?`التاريخ: ${certEsc(c.date_text)}<br>`:''}رمز التحقق: <span dir="ltr">${certEsc(c.code||'—')}</span></div>
-    </div>
+    ${sign}
+    <div style="position:absolute;left:0;right:0;bottom:18px;text-align:center;font-size:12px;color:#7A869B">${c.date_text?`${certEsc(c.date_text)} &nbsp;•&nbsp; `:''}رمز التحقق: <span dir="ltr">${certEsc(c.code||'—')}</span></div>
   </div>`;
 }
 
