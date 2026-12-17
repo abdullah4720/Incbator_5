@@ -9800,6 +9800,28 @@ async function collectPlatformReport(){
       funded:D.filter(p=>A(p).p_fund&&A(p).p_fund!=='لم يحصل على تمويل').length, revenue:D.filter(p=>A(p).p_rev&&A(p).p_rev!=='لا توجد إيرادات بعد').length,
       fundBands:(PQ.find(q=>q.qkey==='p_fund')||{options:[]}).options.map(o=>[o,fundBands[o]||0]) };
   });
+  await prSafe(R,'استبيانات المرشدين والمحكّمين والشركاء', async()=>{
+    await saLoad(); R.aud={};
+    const CFG={ mentor:{ again:'m_again', facts:[['m_teams','فرق تم إرشادها'],['m_hours','ساعة إرشاد']], multi:['m_gaps','أبرز جوانب الضعف لدى الفرق'], multi2:['m_obst','تحديات الإرشاد'], text:'m_improve' },
+      judge:{ again:'j_again', facts:[], multi:['j_obst','تحديات التحكيم'], text:'j_improve' },
+      partner:{ again:'t_continue', facts:[['t_teams','فرق استفادت من الشركاء'],['t_deals_n','عقود وشراكات ناتجة']], multi:['t_future','أشكال التعاون المقترحة'], text:'t_improve' } };
+    ['mentor','judge','partner'].forEach(a=>{
+      const Q=SA.qs.filter(q=>q.audience===a&&q.is_active), Rs=SA.resp.filter(r=>r.audience===a), c=CFG[a];
+      if(!Rs.length) return;
+      const total=a==='judge'?SA.judges.filter(j=>j.is_active).length:SA.mentors.filter(m=>(m.aud||'mentor')===a&&m.is_active).length;
+      const vals=k=>Rs.map(r=>r.answers&&r.answers[k]).filter(x=>x!=null&&x!==''&&!(Array.isArray(x)&&!x.length));
+      const avgK=k=>{ const v=vals(k).filter(x=>typeof x==='number'); return v.length?v.reduce((x,y)=>x+y,0)/v.length:null; };
+      const nq=Q.find(q=>q.qtype==='scale10'); let nps=null; if(nq){ const v=vals(nq.qkey).filter(x=>typeof x==='number'); if(v.length) nps=Math.round((v.filter(x=>x>=9).length-v.filter(x=>x<=6).length)/v.length*100); }
+      const rated=Q.filter(q=>q.qtype==='scale5').map(q=>[q.label.replace(/^(ما تقييمك (لل|ل|لـ)|ما القيمة التي حققتها)\s*/,'').replace(/؟$/,'').slice(0,52),avgK(q.qkey)]).filter(x=>x[1]!=null);
+      const ag=vals(c.again); const again=ag.length?Math.round(ag.filter(x=>String(x).startsWith('نعم')).length/ag.length*100):null;
+      const count=k=>{ const m={}; vals(k).forEach(v=>(Array.isArray(v)?v:[v]).forEach(x=>{ x=String(x).trim(); if(x) m[x]=(m[x]||0)+1; })); return Object.entries(m).sort((x,y)=>y[1]-x[1]).slice(0,6); };
+      const facts=c.facts.filter(f=>Q.some(q=>q.qkey===f[0])).map(f=>[vals(f[0]).reduce((t,x)=>t+(+x||0),0),f[1]]);
+      const quotes=vals(c.text).map(x=>String(x).replace(/\s+/g,' ').trim()).filter(x=>x.length>=15).sort((x,y)=>y.length-x.length).slice(0,3).map(x=>x.length>150?x.slice(0,147)+'…':x);
+      R.aud[a]={ total, sub:Rs.length, rate:total?Math.min(100,Math.round(Rs.length/total*100)):null, nps,
+        avg:rated.length?rated.reduce((t,x)=>t+x[1],0)/rated.length:null, rated:rated.sort((x,y)=>y[1]-x[1]).map(x=>[x[0],+x[1].toFixed(2)]), again, facts,
+        multi:count(c.multi[0]), multiTitle:c.multi[1], multi2:c.multi2?count(c.multi2[0]):null, multi2Title:c.multi2?c.multi2[1]:'', quotes };
+    });
+  });
   return R;
 }
 const prN = v=> (v==null||isNaN(v))?'—':Number(v).toLocaleString('ar-SA-u-nu-latn');
@@ -9874,7 +9896,7 @@ async function exportPlatformPpt(R){
     if(!arr||!arr.length||!arr.some(x=>x[1])){ T(s,'لا توجد بيانات',{x:pos.x,y:pos.y+pos.h/2-0.2,w:pos.w,h:0.4,fontSize:14,color:C.gray,align:'center'}); return; }
     const d=labelsVals(arr);
     const common={x:pos.x,y:pos.y,w:pos.w,h:pos.h,chartColors:PAL,showLegend:type!=='bar',legendPos:'b',legendFontSize:11,legendFontFace:F,showTitle:!!title,title:title||'',titleFontSize:13,titleFontFace:F,titleColor:C.navy};
-    if(type==='bar') s.addChart(pres.charts.BAR,[{name:title||'العدد',labels:d.labels,values:d.values}],Object.assign(common,{barDir:'bar',chartColors:[C.teal],showValue:true,dataLabelFontSize:11,dataLabelFontFace:F,catAxisLabelFontSize:11,catAxisLabelFontFace:F,valAxisHidden:true,valGridLine:{style:'none'},catAxisOrientation:'maxMin',barGapWidthPct:40}));
+    if(type==='bar') s.addChart(pres.charts.BAR,[{name:title||'العدد',labels:d.labels,values:d.values}],Object.assign(common,{barDir:'bar',chartColors:[C.teal],showValue:true,dataLabelFormatCode:d.values.some(v=>v%1)?'0.0#':'#,##0',valAxisMinVal:0,dataLabelFontSize:11,dataLabelFontFace:F,catAxisLabelFontSize:11,catAxisLabelFontFace:F,valAxisHidden:true,valGridLine:{style:'none'},catAxisOrientation:'maxMin',barGapWidthPct:40}));
     else s.addChart(pres.charts.DOUGHNUT,[{name:title||'',labels:d.labels,values:d.values}],Object.assign(common,{holeSize:55,showPercent:true,showValue:false,dataLabelColor:'FFFFFF',dataLabelFontSize:11,dataLabelFontFace:F,dataBorder:{pt:1,color:'FFFFFF'}}));
   }
   function table(s,head,rows,pos,colW){
@@ -9988,6 +10010,26 @@ async function exportPlatformPpt(R){
     kpis(s,k,1.5,1.2);
     chart(s,'bar',sv.fundBands.map(x=>[x[0],x[1]]),{x:0.6,y:2.9,w:12.1,h:4},'المشاريع حسب شريحة التمويل'); }
 
+  // استبيانات المرشدين والمحكّمين والشركاء + مقارنة الفئات (تظهر عند وجود إجابات)
+  const AU=R.aud||{}, AUN={mentor:'المرشدون',judge:'المحكّمون',partner:'الشركاء'}, AUT={mentor:'تقييم المرشدين لبرنامج الإرشاد',judge:'تقييم المحكّمين لعملية التحكيم',partner:'تقييم الشركاء للشراكة مع الحاضنة'};
+  if(Object.keys(AU).length){
+    const rows=[]; if(sv&&sv.sub) rows.push(['المشاركون',prN(sv.total),prN(sv.sub),sv.rate+'%',sv.nps!=null?String(sv.nps):'—',sv.rated.length?(sv.rated.reduce((t,x)=>t+x[1],0)/sv.rated.length).toFixed(2):'—']);
+    ['mentor','judge','partner'].forEach(a=>{ const x=AU[a]; if(x) rows.push([AUN[a],prN(x.total),prN(x.sub),x.rate!=null?x.rate+'%':'—',x.nps!=null?String(x.nps):'—',x.avg!=null?x.avg.toFixed(2):'—']); });
+    const s=base('مقارنة آراء الفئات عن البرنامج','نسبة الاستجابة ومؤشر التوصية NPS ومتوسط التقييم (من 5) لكل فئة');
+    table(s,['الفئة','المدعوون','المجيبون','نسبة الاستجابة','NPS','متوسط التقييم'],rows,{x:0.6,y:1.7,w:12.13},[2.6,1.9,1.9,2.2,1.6,1.93]);
+    const best=rows.filter(r=>r[4]!=='—').sort((a,b)=>+b[4]-+a[4])[0];
+    bullets(s,[ 'مؤشر التوصية NPS = نسبة المروّجين (9–10) ناقص نسبة المنتقدين (0–6)، ويتراوح من −100 إلى +100.', best?`أعلى مؤشر توصية لدى فئة «${best[0]}» (${best[4]}).`:'لا تتوفر بعد بيانات توصية كافية.', 'تُعرض الفئات التي وردت منها إجابات فقط.' ],{x:0.6,y:1.7+0.36*(rows.length+1)+0.4,w:12.13,h:2.2},14);
+    ['mentor','judge','partner'].forEach(a=>{ const x=AU[a]; if(!x) return;
+      const s=base(AUT[a],`استبيان ${AUN[a]} — ${prN(x.sub)}${x.total?' من '+prN(x.total):''}${x.rate!=null?' ('+x.rate+'%)':''}`);
+      const k=[[x.rate!=null?x.rate+'%':prN(x.sub),x.rate!=null?'نسبة الاستجابة':'عدد الإجابات']]; if(x.nps!=null) k.push([String(x.nps),'مؤشر التوصية NPS']); if(x.avg!=null) k.push([x.avg.toFixed(2)+' / 5','متوسط التقييم']);
+      if(x.again!=null) k.push([x.again+'%',a==='partner'?'يرغبون بالاستمرار':'يرغبون بالمشاركة مجددًا']); x.facts.forEach(f=>k.push([prN(f[0]),f[1]]));
+      kpis(s,k.slice(0,5),1.5,1.2);
+      chart(s,'bar',x.rated,{x:0.6,y:2.85,w:6.6,h:2.85},'التقييم حسب البند (من 5)');
+      chart(s,'bar',x.multi,{x:7.4,y:2.85,w:5.3,h:2.85},x.multiTitle);
+      if(x.quotes.length){ T(s,'من مقترحاتهم',{x:0.6,y:5.78,w:12.13,h:0.3,fontSize:13,bold:true,color:C.navy});
+        s.addText(x.quotes.map(q=>({text:'«'+q+'»',options:{bullet:{code:'25A0',indent:14},breakLine:true,paraSpaceAfter:3}})),{x:0.6,y:6.08,w:12.13,h:0.88,fontFace:F,fontSize:11,color:C.ink,rtlMode:true,align:'right',valign:'top',margin:0}); } });
+  }
+
   // 14) مكونات المنصة
   { const s=base('مكوّنات المنصة','منظومة رقمية متكاملة على بيانات موحدة');
     const m=[['التسجيل والتحقق','نموذج ديناميكي، رفع ملفات، حفظ تلقائي، رصد التكرار'],['المراجعة والفرز','فحص المتطلبات، ترشيح، تقييم جاهزية بالذكاء الاصطناعي'],['بوابة المحكّمين','لجان وجولات ومعايير، تقييم إلكتروني ونتائج لحظية'],['الحفل الختامي','تأكيد الحضور، المدعوون، المقاعد، التحضير، الشهادات'],['شركاء النجاح','بوابة الشركاء، بيانات التكريم والممثلين والخدمات'],['دليل الشركاء','15 جهة وأكثر من 100 خدمة، بحث، مفضلة، مساعد ذكي'],['لوحة التحكم','أدوار وصلاحيات، تقارير، تصدير Excel وPowerPoint'],['البنية التقنية','Supabase وVercel، أمان على مستوى الصفوف (RLS)']];
@@ -10004,6 +10046,7 @@ async function exportPlatformPpt(R){
     if(c.none) extra.push(`لا يزال ${prN(c.none)} عضوًا لم يؤكدوا حضورهم؛ يُوصى بحملة تذكير.`);
     if(g.nolink) extra.push(`يلزم استكمال روابط ${prN(g.nolink)} خدمة في دليل الشركاء.`);
     if(c.unseated) extra.push(`يوجد ${prN(c.unseated)} شخصًا بلا مقعد؛ يلزم إعادة التخصيص قبل الحفل.`);
+    ['mentor','judge','partner'].forEach(a=>{ const x=(R.aud||{})[a]; if(x) extra.push(`استجاب ${prN(x.sub)}${x.total?' من '+prN(x.total):''} من ${AUN[a]}${x.avg!=null?` بمتوسط تقييم ${x.avg.toFixed(1)} من 5`:''}${x.nps!=null?` ومؤشر توصية ${x.nps}`:''}.`); });
     bullets(s,ins.concat(extra),{x:0.6,y:1.6,w:12.13,h:5.2},15); }
 
   // 16) ختام
